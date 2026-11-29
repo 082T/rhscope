@@ -2,7 +2,7 @@
 
 Loads SmolLM-135M (~270 MB download), trains a DoM probe on the
 committed synthetic fixture, and scores a handful of new responses
-through a :class:`~rhscope.HackMonitor`. This is the canonical
+through a {class}`~rhscope.HackMonitor`. This is the canonical
 workflow in one file.
 
 Swap the base model for any Hugging Face causal LM and the fixture for

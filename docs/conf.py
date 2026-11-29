@@ -46,7 +46,7 @@ html_static_path: list[str] = []
 templates_path = ["_templates"]
 html_theme_options = {
     "sidebar_hide_name": False,
-    "source_repository": "https://github.com/__OWNER__/rhscope",
+    "source_repository": "https://github.com/082T/rhscope",
     "source_branch": "main",
     "source_directory": "docs/",
 }
