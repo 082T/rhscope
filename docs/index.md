@@ -34,6 +34,8 @@ scores  = monitor.score_batch(prompts, completions)
   public surface, module by module.
 - **[API reference](api.md)** - auto-generated per-class / per-function
   reference from docstrings.
+- **[Examples](examples/index.md)** - five self-contained runnable
+  scripts, one per common workflow.
 
 ## Research contributions
 
@@ -82,4 +84,16 @@ probes/catalog
 
 related_work
 limitations
+```
+
+```{toctree}
+:hidden:
+:caption: Examples
+
+examples/index
+examples/quickstart
+examples/benchmark
+examples/composite
+examples/dpo_filter
+examples/trl_reward
 ```
