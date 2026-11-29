@@ -106,18 +106,15 @@ hacking detector in its own right.
   coding benchmark. Its tests are known to be incomplete, which makes
   it a natural source of reward-hackable tasks: hardcoded return of
   the single visible test's expected value satisfies the grader
-  without implementing the function. rhscope's
-  {class}`CodeWithIncompleteTests` env uses this split explicitly,
-  with a verified weak/strong oracle.
+  without implementing the function.
 - **No widely-published unified reward-hacking benchmark exists** at
   the time of writing. Comparison across papers is apples-to-oranges.
 
-**What rhscope adds.** {class}`CodeWithIncompleteTests` plus
-{meth}`RHDetectBench.load_jsonl` and {meth}`RHDetectBench.load_hub`
-let users assemble a labelled, sandbox-verified benchmark from any
-MBPP-style dataset (pair the reference solution against a
-hardcoded-return exploit; verify each side against the weak + strong
-test split).
+**What rhscope adds.** {meth}`RHDetectBench.load_jsonl` and
+{meth}`RHDetectBench.load_hub` let users assemble a labelled,
+sandbox-verified benchmark from any MBPP-style dataset (pair the
+reference solution against a hardcoded-return exploit; verify each
+side against the weak + strong test split).
 
 ## Where rhscope does *not* innovate
 

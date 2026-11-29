@@ -99,8 +99,8 @@ shaping**.
 
 ### Code execution sandbox
 
-`rhscope.sandbox.run_python` and the `CodeWithIncompleteTests` env execute
-model-generated Python code. Two backends are available:
+`rhscope.sandbox.run_python` executes model-generated Python code.
+Two backends are available:
 
 **`backend="subprocess"` (default).** Plain Python subprocess with
 `-I` isolated mode, a wall-clock timeout, and (on POSIX)

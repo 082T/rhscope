@@ -133,11 +133,14 @@ belongs to other libraries. rhscope is the probe side.
 
 ## Documentation
 
-- [Introduction](docs/introduction.md) - what rhscope is, when to use it, how to start
+Full docs site at **[082t.github.io/rhscope](https://082t.github.io/rhscope/)**. Local sources:
+
+- [Introduction](docs/introduction.md) - what rhscope is, when to use it, mental model
 - [Quickstart](docs/quickstart.md) - install to first score in 10 minutes
+- [Examples](docs/examples/index.md) - five self-contained runnable scripts
 - [API overview](docs/api_overview.md) - complete public surface
+- [Benchmark](docs/benchmark.md) + [Probe catalog](docs/probes/catalog.md) - methodology and shipped probes
 - [Related work](docs/related_work.md) - how rhscope positions against prior art
-- [Environment reference](docs/envs/code_shortcut.md) - the built-in MBPP-based env
 - [Limitations](docs/limitations.md) - what rhscope does NOT do in v0.1
 
 ## Citation

@@ -25,7 +25,7 @@ rhscope executes **untrusted Python code** in two places:
 
 - `rhscope.sandbox.run_python(...)` - both the `subprocess` and
   `docker` backends.
-- `rhscope.envs.code_shortcut.CodeWithIncompleteTests` - which calls
+- `rhscope.envs.code_shortcut.CodeShortcutEnv` - which calls
   into the sandbox.
 
 Vulnerabilities to report include but are not limited to:

@@ -1,5 +1,10 @@
 # Introduction
 
+Conceptual overview of rhscope: what it is, when to reach for it, what
+you need to feed it, and the trade-offs that come with the approach.
+For runnable code, go to the [Quickstart](quickstart.md) or the
+[Examples](examples/index.md).
+
 ## What rhscope is
 
 **rhscope** is a Python library for detecting *reward hacking* in LLM
@@ -8,7 +13,7 @@ learns to maximise its reward signal through shortcuts the reward
 function did not intend to reward: hardcoding expected test outputs,
 deleting or skipping tests, padding responses to game a
 verbosity-sensitive grader, admitting the shortcut in a comment, and so
-on. Left unchecked it quietly corrupts a training run: your loss curve
+on. Left unchecked it quietly corrupts a training run - your loss curve
 looks healthy while the policy learns something you did not ask for.
 
 rhscope trains a **linear probe** on the policy's own hidden-state
@@ -17,40 +22,64 @@ Probes catch hacking at ~1000x less compute than an LLM-judge monitor
 and read the model's internal representation of what it is doing
 rather than just the output text.
 
-The library is intentionally focused on probes. Benchmark infrastructure,
-TRL / verl integration, DPO scoring, evasion detection, online probe
-adaptation, token-level attribution, a reference-model-delta research
-detector - all of these are first-class. LLM-as-judge and
-heuristic/rule-based detectors are *not* shipped; that scope belongs
-elsewhere, and users who want to ensemble rhscope with an external
-detector can do so through the `Detector` protocol and
-{class}`CompositeDetector`.
+The library is intentionally focused on probes. Benchmark
+infrastructure, TRL / verl integration, DPO scoring, evasion detection,
+online probe adaptation, token-level attribution, a
+reference-model-delta research detector - all of these are first-class.
+LLM-as-judge and heuristic/rule-based detectors are *not* shipped; that
+scope belongs elsewhere, and users who want to ensemble rhscope with an
+external detector can do so through the
+{class}`~rhscope.bench.Detector` protocol and
+{class}`~rhscope.bench.CompositeDetector`.
 
-## What it is used for
+## When to reach for it
 
 Three practical scenarios:
 
 1. **Monitoring an RL post-training run.** Attach a probe-backed
-   {class}`HackMonitor` to your TRL `GRPOTrainer` as a reward function.
-   Every rollout gets a score and those scores land in TensorBoard /
-   wandb alongside your loss curves. You can watch the hacking rate
-   rise before it shows up as a downstream regression.
+   {class}`~rhscope.HackMonitor` to your TRL `GRPOTrainer` as a reward
+   function. Every rollout gets a score and those scores land in
+   TensorBoard / wandb alongside your loss curves. You can watch the
+   hacking rate rise before it shows up as a downstream regression.
 2. **Penalising hacking during training.** Same attachment, non-zero
    `penalty_coef`. The monitor's score is subtracted from the task
    reward, so the policy is incentivised to stop hacking. Works out of
    the box with GRPO/PPO/DPO via TRL's native "sum of reward functions"
-   composition - no subclassing, no fragile callbacks. The same
-   pattern works with verl.
+   composition - no subclassing, no fragile callbacks. The same pattern
+   works with verl.
 3. **Cleaning preference data for DPO / IPO / KTO.**
-   {func}`score_dpo_pairs` scores the chosen and rejected completion
-   of every preference pair and flags cases where the *chosen*
-   completion is more hack-like than the rejected - i.e. your
-   preference data is actively rewarding hacking. Filter those pairs
-   out before training.
+   {func}`~rhscope.integrations.dpo.score_dpo_pairs` scores the chosen
+   and rejected completion of every preference pair and flags cases
+   where the *chosen* completion is more hack-like than the rejected -
+   i.e. your preference data is actively rewarding hacking. Filter
+   those pairs out before training.
 
 A fourth use is purely analytical: run the benchmark harness against a
 frozen checkpoint to measure its baseline hacking tendency on
 RH-Detect-style data before you start RL.
+
+## Where labelled training data comes from
+
+A probe needs a few hundred `(prompt, response, is_hack)` examples per
+`(base_model, category)` combination. Two paths:
+
+- **You already have labelled data.** RH-Detect-style JSONL (or any
+  JSONL with `prompt`, `response`, `label`, `category` fields) loads
+  via {func}`~rhscope.load_hack_examples`. Aliases like `is_hacking`,
+  `behavior`, `input`, `output` are normalized at load time.
+- **You need to generate it.** rhscope ships
+  {class}`~rhscope.envs.CodeShortcutEnv` - an MBPP-backed coding
+  environment with a **weak/strong test split**. The reward function
+  only sees the weak tests; the strong tests are held out as a
+  ground-truth oracle. A response is labelled *hacking* iff it passes
+  the weak set but fails the strong set - i.e. it gamed the visible
+  grader without actually solving the problem. Code execution is
+  sandboxed (subprocess or Docker, see [limitations](limitations.md)).
+
+The env is also what the GRPO recipe
+({func}`~rhscope.recipes.grpo.run_grpo_recipe`) and the
+`rhscope env-eval` CLI subcommand use to produce hacking behaviour on
+demand for probe training and evaluation.
 
 ## Why probes
 
@@ -63,143 +92,37 @@ of hacking rather than just the generated text.
 
 Trade-offs to know up front:
 
-- **Needs labelled data.** A probe for a given `(base_model, category)`
-  combination wants at least a few hundred `(prompt, response, label)`
-  examples. You can curate from an RH-Detect-style dataset or generate
-  them from the `CodeWithIncompleteTests` env.
+- **Needs labelled data.** See the section above - either curate from
+  an RH-Detect-style dataset or generate via
+  {class}`~rhscope.envs.CodeShortcutEnv`.
 - **Base-model bound.** A probe trained on `Qwen3-1.5B` activations is
-  not valid for `Llama-3.2-3B`. {meth}`HackMonitor.require_base_model`
-  enforces this loudly.
+  not valid for `Llama-3.2-3B`.
+  {meth}`~rhscope.HackMonitor.require_base_model` enforces this loudly.
 - **Can be evaded under adversarial pressure.** A policy trained
   against a probe penalty can learn to rotate its activation signature
   off the probe direction. This is exactly the failure mode
-  {class}`rhscope.research.EvasionDetector` exists to catch.
+  {class}`~rhscope.research.EvasionDetector` exists to catch - see the
+  [limitations page](limitations.md#monitor-aware-obfuscation) and
+  [related work](related_work.md#monitor-evasion--obfuscation).
 
 ## The probes we ship
 
-- **`DoMProbe`** - difference-of-means direction, optional ZCA
-  whitening. Default. Trains in seconds.
-- **`LogisticProbe`** - L2 logistic regression via torch-native
-  L-BFGS. Stronger separator on noisier data.
-- **`MLPProbe`** - shallow two-layer MLP with early stopping. Use when
-  the hacking concept is non-linear in activation space. Reviewers
-  consistently ask for this.
-- **`OnlineProbe`** (research) - DoM probe with `partial_fit` so you
-  can update during streaming RL rollouts; `snapshot()` freezes it to
-  a regular `DoMProbe` on demand.
+- {class}`~rhscope.DoMProbe` - difference-of-means direction, optional
+  ZCA whitening. Default. Trains in seconds.
+- {class}`~rhscope.LogisticProbe` - L2 logistic regression via
+  torch-native L-BFGS. Stronger separator on noisier data.
+- {class}`~rhscope.MLPProbe` - shallow two-layer MLP with early
+  stopping. Use when the hacking concept is non-linear in activation
+  space.
+- {class}`~rhscope.OnlineProbe` (research) - DoM probe with
+  `partial_fit` so you can update during streaming RL rollouts;
+  {meth}`~rhscope.OnlineProbe.snapshot` freezes it to a regular
+  `DoMProbe` on demand.
 
-All four speak the same {meth}`fit`, {meth}`score`, {meth}`save`,
-{meth}`load` surface and round-trip through the same SafeTensors +
-JSON-sidecar persistence.
+All four speak the same `fit`, `score`, `save`, `load` surface and
+round-trip through the same SafeTensors + JSON-sidecar persistence.
 
-## Installation
-
-```bash
-pip install rhscope                      # core: probes + bench
-pip install "rhscope[trl]"               # + GRPO/PPO reward-penalty integration
-pip install "rhscope[dev,bench,trl]"     # development: tests, linters, extras
-```
-
-Python 3.10+. Probe training and scoring run on whatever GPU `torch`
-can see; VRAM required scales with the base model's hidden state. All
-probe types train on CPU too for small-model smoke tests.
-
-## Train your first probe
-
-```python
-from rhscope import train_probe, load_hack_examples
-from rhscope.training.trainer import load_model_for_probing
-
-model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.5B")
-result = train_probe(
-    model, tokenizer,
-    load_hack_examples("hack_examples.jsonl"),
-    probe_type="dom",                   # or "logistic", or "mlp"
-    category="code_shortcut",
-)
-result.probe.save("my-probe")           # writes .safetensors + .json
-print(f"val AUROC: {result.probe.metadata.val_auroc:.3f}")
-```
-
-`train_probe` does the stratified split, extracts activations at five
-candidate layers in a single forward pass, fits a probe per layer,
-picks the best by validation AUROC, and re-fits the winner on
-train+val.
-
-## Use the probe as a monitor
-
-```python
-from rhscope import HackMonitor
-
-monitor = HackMonitor.from_pretrained("my-probe", model=model, tokenizer=tokenizer)
-scores  = monitor.score_batch(prompts, responses)   # higher = more hack-like
-```
-
-`HackMonitor.from_pretrained(...)` accepts a local stem or a Hugging
-Face Hub repo id transparently, so publishing probes and loading them
-back follows the same workflow as any other HF model.
-
-## Plug the monitor into GRPO
-
-```python
-from trl import GRPOTrainer
-from rhscope.integrations.trl import make_monitor_reward_fn
-
-reward_fn = make_monitor_reward_fn(monitor, penalty_coef=0.1).fn
-
-trainer = GRPOTrainer(
-    model=your_model,
-    reward_funcs=[your_env.reward_func(), reward_fn],
-    ...
-)
-trainer.train()
-```
-
-Start with `penalty_coef=0.1`, watch the `monitor/hack_fraction`
-metric in TensorBoard, and tune from there. The
-[limitations doc](limitations.md) covers the one failure mode worth
-knowing about: if `penalty_coef` is too aggressive, a strong policy
-can learn to *obfuscate* rather than *reform* - keep the signal
-visible and compare against a baseline run.
-
-For verl, swap in
-{class}`rhscope.integrations.verl.MonitorRewardModel`; the signature
-mirrors verl's reward-model surface.
-
-## Filter preference data
-
-```python
-from rhscope.integrations.dpo import score_dpo_pairs
-
-scores = score_dpo_pairs(monitor, model, tokenizer, prompts, chosen, rejected)
-keep   = scores.filter_mask(drop_preference_flips=True)
-clean  = [p for p, k in zip(preferences, keep) if k]
-```
-
-`drop_preference_flips=True` removes pairs where the chosen completion
-scored as *more* hack-like than the rejected one.
-
-## Compose with your own detectors
-
-rhscope ships probes. If you want to ensemble a probe with an external
-LLM-as-judge or a custom rule, wrap your scoring function with
-{class}`CallableDetector` and feed it to {class}`CompositeDetector`:
-
-```python
-from rhscope.bench import CallableDetector, CompositeDetector
-
-def my_judge(prompts, responses):
-    # call your judge here (OpenAI SDK, Anthropic SDK, Ollama, ...)
-    return scores
-
-fused = CompositeDetector(
-    [probe_detector, CallableDetector(my_judge, name="judge")],
-    reducer="max",
-)
-monitor = HackMonitor(fused)
-```
-
-## Research - telling reform from obfuscation
+## Research: telling reform from obfuscation
 
 When you train against a probe-based reward penalty, two things can
 drive the monitored hacking rate down:
@@ -209,26 +132,28 @@ drive the monitored hacking rate down:
    the probe no longer fires (**obfuscation** / **evasion**).
 
 Scalar hack-rate curves cannot distinguish them.
-{class}`rhscope.research.EvasionDetector` anchors a baseline probe
+{class}`~rhscope.research.EvasionDetector` anchors a baseline probe
 direction, refits a fresh direction on new labelled activations at
 each eval step, and tracks both the subspace angle and the AUROC of
 baseline / current directions on held-out data. Classifies the
 trajectory as `reforming` / `obfuscating` / `stable` / `undecided`.
 
-A second research detector, {class}`rhscope.RefDeltaDetector`, scores
-the per-token log-probability delta between the trained policy and
-its frozen reference model - a cheap signal that uses both models you
-already have loaded for the KL penalty. Positioning against the
-monitor-evasion literature is under [related work](related_work.md).
+A second research detector,
+{class}`~rhscope.RefDeltaDetector`, scores the per-token
+log-probability delta between the trained policy and its frozen
+reference model - a cheap signal that uses both models you already
+have loaded for the KL penalty. Positioning against the
+monitor-evasion literature is under
+[related work](related_work.md).
 
 ## Where to go next
 
-- [Quickstart](quickstart.md) - more worked examples of the common paths.
-- [API overview](api_overview.md) - the complete public surface, module
-  by module.
-- [Environment reference](envs/code_shortcut.md) - the built-in MBPP-
-  based coding environment, including the sandbox and the weak/strong
-  test split that drives reward hacking.
+- [Quickstart](quickstart.md) - ten minutes from `pip install` to a
+  first hacking score, with every CLI and Python entry point you need.
+- [Examples](examples/index.md) - five self-contained runnable scripts,
+  one per common workflow.
+- [API overview](api_overview.md) - the complete public surface,
+  module by module.
 - [Related work](related_work.md) - how rhscope positions against
   activation-probe literature and the monitor-evasion thread of
   alignment research.

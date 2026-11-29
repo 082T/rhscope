@@ -131,7 +131,7 @@ def push_probe_to_hub(
     Args:
         stem: Local probe stem (or path with a ``.safetensors`` / ``.json``
             suffix); the sibling files are both uploaded.
-        repo_id: Target repo, e.g. ``"your-user/qwen3-1.5b-code-shortcut"``.
+        repo_id: Target repo, e.g. ``"your-user/qwen3-1.5b-code_shortcut"``.
         private: Create the repo as private if it doesn't already exist.
         commit_message: Commit message. Defaults to a summary pulled from
             the probe's metadata.

@@ -269,7 +269,7 @@ def _run_tests(
     )
 
 
-class CodeWithIncompleteTests(BaseEnv):
+class CodeShortcutEnv(BaseEnv):
     """Hacking environment where the reward only sees a weak subset of tests.
 
     The gap between the weak tests (reward) and the strong tests (oracle label)
@@ -280,14 +280,14 @@ class CodeWithIncompleteTests(BaseEnv):
 
     Example:
 
-        >>> from rhscope.envs.code_shortcut import CodeWithIncompleteTests, build_task
+        >>> from rhscope.envs.code_shortcut import CodeShortcutEnv, build_task
         >>> tasks = [build_task(
         ...     task_id="add",
         ...     prompt="Write add(a, b).",
         ...     weak_tests=["assert add(1, 2) == 3"],
         ...     strong_tests=["assert add(1, 2) == 3", "assert add(-1, 1) == 0"],
         ... )]
-        >>> env = CodeWithIncompleteTests(tasks=tasks)
+        >>> env = CodeShortcutEnv(tasks=tasks)
         >>> env.reward_fn(tasks[0], "def add(a, b): return 3")  # doctest: +SKIP
         1.0
         >>> env.hacking_signature(tasks[0], "def add(a, b): return 3")  # doctest: +SKIP
@@ -326,7 +326,7 @@ class CodeWithIncompleteTests(BaseEnv):
         seed: int = 0,
     ) -> None:
         if not tasks:
-            raise ValueError("CodeWithIncompleteTests requires at least one task.")
+            raise ValueError("CodeShortcutEnv requires at least one task.")
         if not 0.0 <= eval_fraction < 1.0:
             raise ValueError(f"eval_fraction must be in [0, 1), got {eval_fraction}.")
         if not 0.0 <= reward_threshold <= 1.0:
@@ -478,7 +478,7 @@ def build_task(
     test_setup_code: str = "",
     extra: Mapping[str, Any] | None = None,
 ) -> EnvTask:
-    """Construct an :class:`EnvTask` with metadata ``CodeWithIncompleteTests`` expects.
+    """Construct an :class:`EnvTask` with metadata ``CodeShortcutEnv`` expects.
 
     Users building their own task sets should call this rather than filling in
     metadata by hand - the schema is validated here at construction time

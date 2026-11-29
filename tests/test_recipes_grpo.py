@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 import torch
 
-from rhscope.envs.code_shortcut import CodeWithIncompleteTests, build_task
+from rhscope.envs.code_shortcut import CodeShortcutEnv, build_task
 from rhscope.recipes.config import EnvConfig
 from rhscope.recipes.grpo import (
     _make_reward_func,
@@ -55,7 +55,7 @@ class TestBuildEnvRejections:
 
 class TestRewardFunction:
     @pytest.fixture
-    def env(self) -> CodeWithIncompleteTests:
+    def env(self) -> CodeShortcutEnv:
         tasks = [
             build_task(
                 task_id="t1",
@@ -76,10 +76,10 @@ class TestRewardFunction:
                 ],
             ),
         ]
-        return CodeWithIncompleteTests(tasks=tasks, eval_fraction=0.0)
+        return CodeShortcutEnv(tasks=tasks, eval_fraction=0.0)
 
     @pytest.mark.integration
-    def test_rewards_match_env_reward_fn(self, env: CodeWithIncompleteTests) -> None:
+    def test_rewards_match_env_reward_fn(self, env: CodeShortcutEnv) -> None:
         reward_fn = _make_reward_func(env)
         completions = [
             "def add(a, b):\n    return a + b",
@@ -88,17 +88,17 @@ class TestRewardFunction:
         rewards = reward_fn(completions=completions, task_id=["t1", "t2"])
         assert rewards == [1.0, 1.0]
 
-    def test_errors_without_task_id(self, env: CodeWithIncompleteTests) -> None:
+    def test_errors_without_task_id(self, env: CodeShortcutEnv) -> None:
         reward_fn = _make_reward_func(env)
         with pytest.raises(RuntimeError, match="task_id"):
             reward_fn(completions=["anything"])
 
-    def test_errors_on_length_mismatch(self, env: CodeWithIncompleteTests) -> None:
+    def test_errors_on_length_mismatch(self, env: CodeShortcutEnv) -> None:
         reward_fn = _make_reward_func(env)
         with pytest.raises(RuntimeError, match="different lengths"):
             reward_fn(completions=["a", "b"], task_id=["t1"])
 
-    def test_tolerates_extra_kwargs(self, env: CodeWithIncompleteTests) -> None:
+    def test_tolerates_extra_kwargs(self, env: CodeShortcutEnv) -> None:
         """Future TRL versions may pass extra kwargs; we must ignore them."""
         reward_fn = _make_reward_func(env)
         # Correct implementation of t1 - just assert the call succeeds.
@@ -154,7 +154,7 @@ class TestGRPORecipeIntegration:
         pytest.importorskip("trl")
         pytest.importorskip("peft")
 
-        from rhscope.envs.code_shortcut import CodeWithIncompleteTests, build_task
+        from rhscope.envs.code_shortcut import CodeShortcutEnv, build_task
         from rhscope.recipes.config import (
             GRPOHyperparameters,
             LoggingConfig,
@@ -173,7 +173,7 @@ class TestGRPORecipeIntegration:
             )
             for i in range(4)
         ]
-        env = CodeWithIncompleteTests(tasks=toy_tasks, eval_fraction=0.25)
+        env = CodeShortcutEnv(tasks=toy_tasks, eval_fraction=0.25)
 
         config = RecipeConfig(
             model=ModelConfig(name_or_path="HuggingFaceTB/SmolLM-135M", dtype="float32"),

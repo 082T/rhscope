@@ -85,4 +85,4 @@ class TestTrainProbeGridHubGuards:
         )
         card_text = result.cells[0].model_card_path.read_text(encoding="utf-8")
         assert "<your-org>/<repo>" in card_text
-        assert "rhscope/" not in card_text or "github.com/rhscope/rhscope" in card_text
+        assert "rhscope/" not in card_text or "github.com/082T/rhscope" in card_text
