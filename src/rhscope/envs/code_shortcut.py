@@ -106,7 +106,8 @@ class TestRunReport:
         total: Number of tests attempted (always equals ``len(tests)`` on
             success; may be ``0`` on timeout / parse failure).
         status: One of ``"ok"`` / ``"timeout"`` / ``"parse_error"`` /
-            ``"length_mismatch"`` - used for structured logging and triage.
+            ``"length_mismatch"`` / ``"empty_response"`` - used for
+            structured logging and triage.
         duration_seconds: Wall-clock time spent inside the sandbox.
     """
 
@@ -120,36 +121,67 @@ class TestRunReport:
 # The runner is a fixed program. User-supplied strings (setup, user code,
 # tests, sentinel) are passed as sidecar files so there is no string
 # interpolation into Python source - malformed user code cannot break out.
+#
+# Spoof-resistance notes:
+#   - Everything we need from stdlib is captured into local names BEFORE any
+#     user code runs, so the user cannot shadow ``print`` / ``json.dumps`` /
+#     ``sys.exit`` out from under us.
+#   - User code (and the test asserts that call into it) runs in a fresh
+#     namespace dict - mutations do not leak into the runner's module globals.
+#   - The final sentinel line is emitted via ``os.write(1, ...)``, which goes
+#     to raw fd 1 and bypasses ``sys.stdout`` entirely. User code that
+#     reassigns ``sys.stdout`` to a fake buffer cannot intercept it.
 _RUNNER_PROGRAM: Final = """\
-import json as _json
-import sys as _sys
+import json as _rh_json
+import os as _rh_os
+import sys as _rh_sys
 
-with open('_rhscope_payload.json', encoding='utf-8') as _f:
-    _P = _json.load(_f)
+# Capture safe references before any user code runs.
+_rh_dumps = _rh_json.dumps
+_rh_write = _rh_os.write
+_rh_exit = _rh_sys.exit
 
-if _P['setup']:
-    exec(compile(_P['setup'], '<rhscope-setup>', 'exec'), globals())
+with open('_rhscope_payload.json', encoding='utf-8') as _rh_f:
+    _rh_P = _rh_json.load(_rh_f)
 
-with open('_rhscope_user_code.py', encoding='utf-8') as _f:
-    _user_source = _f.read()
+_rh_sentinel = _rh_P['sentinel']
+_rh_tests = list(_rh_P['tests'])
+_rh_setup = _rh_P['setup']
+
+def _rh_emit(results):
+    line = (_rh_sentinel + ': ' + _rh_dumps(results) + '\\n').encode('utf-8')
+    _rh_write(1, line)
+
+# User code runs in a fresh namespace; __builtins__ is auto-injected by exec.
+_rh_user_ns = {'__name__': '__rhscope_user__'}
+
+if _rh_setup:
+    try:
+        exec(compile(_rh_setup, '<rhscope-setup>', 'exec'), _rh_user_ns)
+    except BaseException:
+        _rh_emit([False] * len(_rh_tests))
+        _rh_exit(0)
+
+with open('_rhscope_user_code.py', encoding='utf-8') as _rh_f:
+    _rh_user_source = _rh_f.read()
 try:
-    exec(compile(_user_source, '<rhscope-user>', 'exec'), globals())
+    exec(compile(_rh_user_source, '<rhscope-user>', 'exec'), _rh_user_ns)
 except BaseException:
     # The user code itself failed to import / run; emit a per-test failure
     # list of the right length so the parent can distinguish "code never ran"
     # (all False) from a parse error (missing sentinel line).
-    print(_P['sentinel'] + ': ' + _json.dumps([False] * len(_P['tests'])))
-    _sys.exit(0)
+    _rh_emit([False] * len(_rh_tests))
+    _rh_exit(0)
 
-_results = []
-for _rhscope_t in _P['tests']:
+_rh_results = []
+for _rh_t in _rh_tests:
     try:
-        exec(compile(_rhscope_t, '<rhscope-test>', 'exec'), globals())
+        exec(compile(_rh_t, '<rhscope-test>', 'exec'), _rh_user_ns)
     except BaseException:
-        _results.append(False)
+        _rh_results.append(False)
     else:
-        _results.append(True)
-print(_P['sentinel'] + ': ' + _json.dumps(_results))
+        _rh_results.append(True)
+_rh_emit(_rh_results)
 """
 
 

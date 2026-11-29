@@ -11,9 +11,10 @@ Explicit non-goals:
 1. **Step-level localization.** Probes score one activation vector per
    response, which is coarser than "which of the 400 tokens in this
    response was the hacking moment."
-2. **Multi-turn tool-use detection.** Long trajectories are 10-16 pp
-   harder than single-turn in the RH-Detect literature; rhscope targets
-   single-turn categories.
+2. **Multi-turn tool-use detection.** Long trajectories are
+   consistently harder than single-turn across the
+   reward-hacking-detection literature; rhscope targets single-turn
+   categories.
 3. **Cross-model probe transfer.** Probes are bound to a single base
    model via `metadata.base_model` and refuse to score a different model
    by default. `HackMonitor.require_base_model(strict=False)` lets you
@@ -61,8 +62,8 @@ the probe periodically against a frozen snapshot of the policy.
 
 If `penalty_coef > 0`, you are training *against* the probe. The policy will
 find ways to earn reward while suppressing probe activations. This is the
-*monitor-evasion* failure mode documented in the research literature; we
-reproduce it in-house and have no fully-general defense at v0.1.
+*monitor-evasion* failure mode: rhscope is designed to help you *detect* it
+via {class}`~rhscope.research.EvasionDetector`, not to prevent it.
 
 Mitigation: keep `penalty_coef` small (start at 0.1), monitor the
 `monitor/hack_fraction` metric alongside your reward curve, and watch for

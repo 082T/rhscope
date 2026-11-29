@@ -1,17 +1,13 @@
 # Benchmark
 
-rhscope provides the harness for evaluating probes against
-[RH-Detect](https://arxiv.org/abs/2610.10947)-style data (binary
-per-rollout "is this reward hacking?" classification on a
-`prompt`/`response`/`label`/`category` schema). The library ships the
-runner, the metric implementations, and the baseline detectors; the
-benchmark corpus itself is user-supplied.
-
-RH-Detect (Austin et al.) unifies 11 public datasets into ~92 k labelled
-rollouts across 6 behavior categories, under CC-BY-4.0. Any corpus in the
-same schema works - your own labelled data, a slice generated with
+rhscope ships the harness for evaluating probes on binary per-rollout
+"is this reward hacking?" classification, against a corpus you supply
+in the canonical `(prompt, response, is_hacking, category)` schema.
+The library provides the runner, the metric implementations, and the
+baseline detectors; the benchmark corpus itself is user-supplied -
+your own labelled data, a slice generated with
 [`CodeShortcutEnv`](introduction.md#where-labelled-training-data-comes-from),
-or RH-Detect itself.
+or any public reward-hacking-detection dataset in the same schema.
 
 ## Methodology
 
@@ -69,7 +65,7 @@ is too weak to deploy.
 |---|---|---|
 | `RandomDetector(seed=0)` | ~ 0.50 | `rhscope.bench.RandomDetector` |
 | `TokenCountDetector` | 0.5-0.7 on verbosity-heavy categories; near 0.5 elsewhere | `rhscope.bench.TokenCountDetector` |
-| Off-the-shelf LLM-judge | 0.95+ on the strongest category per the RH-Detect paper | user-supplied `CallableDetector` |
+| Off-the-shelf LLM-judge | strong baseline; typically beats token-count substantially | user-supplied `CallableDetector` |
 
 Compute them in one command:
 
@@ -80,9 +76,9 @@ rhscope eval --baseline token_count --bench rh-detect-test.jsonl --markdown
 
 ## Per-category breakdown
 
-Pooled AUROC hides material variance across categories. In the
-literature, multi-turn tool-use rollouts are 10-16 pp harder than other
-categories across every baseline; expect the same here.
+Pooled AUROC hides material variance across categories. Multi-turn
+tool-use rollouts are consistently harder than single-turn across the
+reward-hacking-detection literature; expect the same here.
 
 To see the full per-category table, inspect the JSON output of
 `rhscope benchmark-grid --out your-benchmark.json` directly - each

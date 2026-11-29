@@ -16,7 +16,7 @@ def _probe(hidden_dim: int = 8) -> OnlineProbe:
     return OnlineProbe.empty(
         base_model="fake/model",
         hidden_dim=hidden_dim,
-        layer=0,
+        layer=1,
     )
 
 

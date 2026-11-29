@@ -66,11 +66,12 @@ and verl and a first-class story for monitor evasion.
   the reward, the policy will learn to game the monitor as much as the
   reward. Experimental confirmations show LLM policies trained with a
   CoT monitor learn to hide reasoning from it.
-- **Probe-specific obfuscation.** Workshop papers from 2025-2026
-  demonstrate that under sufficient pressure, policies trained against
-  a linear probe for a concept keep producing the concept but rotate
-  activations off the probe's direction. The scalar monitor output
-  drops to chance while the underlying behaviour continues.
+- **Probe-specific obfuscation.** Under sufficient optimization
+  pressure against a linear probe, policies can keep emitting the
+  underlying behaviour while rotating activations off the probe's
+  direction - the probe's scalar output drops to chance while the
+  behaviour continues. This is the mode `EvasionDetector` is designed
+  to catch.
 
 **What rhscope adds.** {class}`rhscope.research.EvasionDetector` is
 the only open-source implementation we are aware of that

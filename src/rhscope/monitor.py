@@ -137,12 +137,30 @@ class HackMonitor:
                     probe.metadata.base_model,
                     target_model_name,
                 )
-            model, tokenizer = load_model_for_probing(
+            # Loading a base model can mean a multi-GB download into the HF
+            # cache. Make this explicit at INFO so a user watching their
+            # training logs sees the pause for what it is.
+            logger.info(
+                "Loading base model %r (dtype=%s, device=%s) to pair with probe. "
+                "This may download several GB into the HF cache on first use.",
                 target_model_name,
-                device=device,
-                dtype=dtype,
-                trust_remote_code=trust_remote_code,
+                dtype,
+                device or "auto",
             )
+            try:
+                model, tokenizer = load_model_for_probing(
+                    target_model_name,
+                    device=device,
+                    dtype=dtype,
+                    trust_remote_code=trust_remote_code,
+                )
+            except OSError as e:
+                raise RuntimeError(
+                    f"Failed to load base model {target_model_name!r} while "
+                    f"constructing HackMonitor from probe {str(path_or_hub_id)!r}. "
+                    f"Check the HF cache / disk space and that the model repo is "
+                    f"accessible. Underlying error: {e}"
+                ) from e
         elif tokenizer is None:
             raise ValueError("tokenizer is required when model is provided.")
 

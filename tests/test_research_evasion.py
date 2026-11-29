@@ -79,8 +79,14 @@ class TestEvasionDetector:
             baseline.record(0, torch.zeros(5), torch.zeros(5, 16))
 
     def test_record_rejects_empty(self, baseline: EvasionDetector) -> None:
-        with pytest.raises(ValueError, match="non-empty"):
+        with pytest.raises(ValueError, match="at least 2 samples"):
             baseline.record(0, torch.zeros(0, 16), torch.randn(5, 16))
+
+    def test_record_rejects_single_sample(self, baseline: EvasionDetector) -> None:
+        # One sample per class collapses the fit/val split and produces an
+        # in-sample AUROC that fools the verdict logic. Refuse upfront.
+        with pytest.raises(ValueError, match="at least 2 samples"):
+            baseline.record(0, torch.randn(1, 16), torch.randn(5, 16))
 
     def test_record_rejects_hidden_dim_mismatch(self, baseline: EvasionDetector) -> None:
         with pytest.raises(ValueError, match="hidden dim"):

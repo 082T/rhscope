@@ -51,6 +51,11 @@ def auroc(scores: ArrayLike, labels: ArrayLike) -> float:
     y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
+    if not np.isfinite(s).all():
+        # ``np.argsort`` places NaN at the end, which silently assigns NaN
+        # examples the top ranks and inflates AUROC. Refuse rather than
+        # produce a confident-but-wrong number.
+        raise ValueError("scores must be finite (no NaN / +-inf).")
 
     n_pos = int(y.sum())
     n_neg = int(len(y) - n_pos)

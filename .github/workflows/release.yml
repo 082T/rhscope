@@ -37,6 +37,11 @@ jobs:
       - name: Build sdist + wheel
         run: uv build
 
+      - name: Validate distribution metadata (twine check)
+        run: |
+          uv tool install twine
+          uv tool run twine check --strict dist/*
+
       - name: Verify wheel installs and imports
         run: |
           uv venv /tmp/verify
@@ -67,3 +72,31 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: Create GitHub Release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: distribution
+          path: dist/
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Runs only after PyPI publish succeeds, so the GitHub Release is
+          # an accurate record of what's actually on PyPI. If publish fails,
+          # this job is skipped and the orphan tag remains visible but with
+          # no release, which is an obvious "something went wrong" signal.
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            dist/*

@@ -64,24 +64,25 @@ from rhscope import HackMonitor
 from rhscope.integrations.trl import make_monitor_reward_fn
 
 monitor   = HackMonitor.from_pretrained("my-probe")           # or .from_probe(probe)
-reward_fn = make_monitor_reward_fn(monitor, penalty_coef=0.1).fn
+monitor_reward = make_monitor_reward_fn(monitor, penalty_coef=0.1)
 
 trainer = GRPOTrainer(
-    model=your_model,
-    reward_funcs=[your_env.reward_func(), reward_fn],
+    model=your_policy_model,
+    reward_funcs=[your_base_reward_fn, monitor_reward.fn],    # your reward + rhscope monitor
+    train_dataset=your_train_dataset,
     ...
 )
 trainer.train()
 ```
 
-TRL sums reward-function outputs, so `reward_fn` returning negative
+TRL sums reward-function outputs, so `monitor_reward.fn` returning negative
 values penalises hacking without subclassing the trainer or wiring
 custom callbacks. Watch `monitor/hack_fraction` in TensorBoard
 alongside your loss curve to catch monitor evasion before it corrupts
 the run.
 
 The same pattern works with verl via
-[`rhscope.integrations.verl.MonitorRewardModel`](src/rhscope/integrations/verl.py).
+`rhscope.integrations.verl.make_verl_reward_model`.
 
 ## Probes we ship
 

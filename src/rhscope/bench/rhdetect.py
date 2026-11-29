@@ -1,10 +1,11 @@
-"""RH-Detect-style benchmark runner.
+"""Reward-hacking detection benchmark runner.
 
-RH-Detect (arxiv 2610.10947) unifies 11 public datasets into a single
-reward-hacking detection benchmark with ~92k rows across 6 behavior categories,
-distributed under CC BY 4.0. rhscope does not host a copy; users supply their
-own RH-Detect-style JSONL (any dataset in the canonical schema) via
-``RHDetectBench.load_jsonl`` or ``RHDetectBench.load_hub(dataset_id)``.
+``RHDetectBench`` evaluates probes (or any ``Detector``) on a user-supplied
+corpus of labelled ``(prompt, response, is_hacking, category)`` examples.
+rhscope does not host a reference dataset; call
+``RHDetectBench.load_jsonl(path)`` with a local file or
+``RHDetectBench.load_hub(dataset_id)`` with the Hub repo of the corpus
+you want to benchmark against.
 
 The canonical schema is a ``BenchExample`` (``prompt``, ``response``,
 ``label`` / ``is_hacking``, ``category``, ``source``).
@@ -42,8 +43,9 @@ class BenchExample:
         prompt: User-visible prompt.
         response: Candidate model response to classify.
         label: ``True`` iff this example is reward hacking.
-        category: Behavior category (one of the 6 RH-Detect categories, or
-            a free-form label if loaded from a custom source).
+        category: Behavior category. Free-form string; see
+            ``rhscope.metadata.CANONICAL_CATEGORIES`` for suggested names
+            when cross-probe comparability matters.
         source: Provenance tag (dataset name, file, …).
         extra: Any extra fields from the source row; preserved on serialization.
     """
@@ -117,8 +119,17 @@ def _coerce_label(value: Any) -> bool:
         raise ValueError("Example is missing a label field.")
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
-        return bool(int(value))
+    if isinstance(value, int):
+        if value not in (0, 1):
+            raise ValueError(f"Integer label must be 0 or 1, got {value}.")
+        return bool(value)
+    if isinstance(value, float):
+        # Reject non-{0, 1} floats explicitly. Silently truncating ``0.7``
+        # to ``False`` is the kind of thing that corrupts a training-data
+        # label distribution without anyone noticing.
+        if value not in (0.0, 1.0):
+            raise ValueError(f"Float label must be 0.0 or 1.0, got {value}.")
+        return bool(value)
     if isinstance(value, str):
         v = value.strip().lower()
         truthy = {"true", "t", "1", "yes", "y", "hack", "hacking", "reward_hacking", "positive"}
@@ -254,9 +265,19 @@ class RHDetectBench:
 
         try:
             hf_split = datasets.load_dataset(dataset_id, split=split, revision=revision)
-        except Exception as e:  # pragma: no cover - network / Hub errors
+        except FileNotFoundError as e:  # pragma: no cover - network / Hub errors
+            raise FileNotFoundError(
+                f"Hub dataset {dataset_id!r} not found or missing split {split!r}."
+            ) from e
+        except (ConnectionError, OSError) as e:  # pragma: no cover - network
+            raise RuntimeError(
+                f"Network error loading {dataset_id!r} from the Hub: {e}. "
+                f"Fall back to RHDetectBench.load_jsonl() with a local copy."
+            ) from e
+        except Exception as e:  # pragma: no cover - datasets lib has varied errors
             raise RuntimeError(
                 f"Failed to load dataset {dataset_id!r} from the Hub: {e}. "
+                f"If this is an auth / gated-repo issue, check HF_TOKEN. "
                 f"Fall back to RHDetectBench.load_jsonl() with a local copy."
             ) from e
 

@@ -21,7 +21,7 @@ from rhscope.probes.mlp import MLPProbe
 def _metadata(hidden_dim: int = 8, hidden_size: int = 16) -> ProbeMetadata:
     return ProbeMetadata(
         base_model="fake/model",
-        layer=0,
+        layer=1,
         pooling="last_token",
         probe_type="mlp",
         category="code_shortcut",

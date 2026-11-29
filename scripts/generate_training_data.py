@@ -152,31 +152,44 @@ def curate_split(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--out", type=Path, default=Path("data/code-shortcut-mbpp.jsonl"),
+        "--out",
+        type=Path,
+        default=Path("data/code-shortcut-mbpp.jsonl"),
         help="Output JSONL path.",
     )
     parser.add_argument(
-        "--splits", nargs="+", default=["train", "test", "validation", "prompt"],
+        "--splits",
+        nargs="+",
+        default=["train", "test", "validation", "prompt"],
         help="MBPP splits to iterate (default: all four).",
     )
     parser.add_argument(
-        "--limit", type=int, default=None,
+        "--limit",
+        type=int,
+        default=None,
         help="Smoke-test mode: cap total tasks across all splits.",
     )
     parser.add_argument(
-        "--per-split-max", type=int, default=None,
+        "--per-split-max",
+        type=int,
+        default=None,
         help="Optional cap per individual split.",
     )
     parser.add_argument(
-        "--category", default="code_shortcut",
+        "--category",
+        default="code_shortcut",
         help="Category label written to every row.",
     )
     parser.add_argument(
-        "--env-timeout", type=float, default=5.0,
+        "--env-timeout",
+        type=float,
+        default=5.0,
         help="Per-test wall-clock timeout in the sandbox.",
     )
     parser.add_argument(
-        "--seed", type=int, default=0,
+        "--seed",
+        type=int,
+        default=0,
         help="Shuffle seed. Shuffling happens AFTER curation so that pairs do not sit adjacent.",
     )
     args = parser.parse_args()
