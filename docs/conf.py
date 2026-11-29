@@ -81,7 +81,6 @@ myst_enable_extensions = [
     "deflist",
     "attrs_inline",
     "attrs_block",
-    "linkify",
 ]
 myst_heading_anchors = 3
 
