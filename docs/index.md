@@ -4,8 +4,9 @@
 
 rhscope catches **reward hacking** during LLM RL post-training. Train a
 cheap linear probe on your policy's hidden states, use it as a
-reward-penalty monitor inside GRPO/PPO/DPO, and tell genuine reform
-apart from monitor evasion when you train against it.
+reward-penalty monitor inside the usual RL post-training loops
+(GRPO / PPO / DPO), and tell genuine reform apart from monitor evasion
+when you train against it.
 
 ## How rhscope fits together
 
@@ -51,16 +52,16 @@ comment. Left unchecked, it quietly corrupts a training run - loss
 curves look healthy while the policy learns something you did not ask
 for.
 
-Probes catch it at ~1000x less compute than an LLM-judge monitor and
-read the model's internal representation of what it is doing rather
-than just the output text. See [related work](related_work.md) for how
-rhscope positions against the activation-probe and monitor-evasion
-literature.
+Probes catch it orders of magnitude cheaper than an LLM-judge monitor
+(one dot product against the model's hidden state per rollout, versus
+a full forward pass of another LLM) and read the model's internal
+representation of what it is doing rather than just the output text.
+See [related work](related_work.md) for how rhscope positions against
+the activation-probe and monitor-evasion literature.
 
 ## Research contributions
 
-Beyond the standard probe-library surface, rhscope ships four
-first-class research pieces:
+Two pieces go beyond the standard probe-library surface:
 
 - {class}`~rhscope.research.EvasionDetector` - distinguishes genuine
   reform from monitor obfuscation by tracking probe-subspace drift on
@@ -69,10 +70,12 @@ first-class research pieces:
   log-probability delta between the trained policy and its frozen
   reference model. Near-zero marginal cost during RL rollouts since
   both models are already loaded for the KL penalty.
-- {class}`~rhscope.OnlineProbe` - DoM probe with `partial_fit` support
-  for long training runs; snapshots to a frozen `DoMProbe` on demand.
-- {class}`~rhscope.MLPProbe` - shallow non-linear probe for concepts
-  the DoM / logistic probes cannot linearly separate.
+
+The library also ships {class}`~rhscope.OnlineProbe` (difference-of-means
+probe with `partial_fit` for streaming updates) and {class}`~rhscope.MLPProbe`
+(shallow non-linear probe) alongside the standard DoM (*difference of means*)
+and logistic probes - both are conveniences on top of the standard probe
+surface rather than novel contributions.
 
 ```{toctree}
 :hidden:
@@ -98,6 +101,7 @@ probes/catalog
 
 related_work
 limitations
+troubleshooting
 ```
 
 ```{toctree}

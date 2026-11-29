@@ -9,6 +9,14 @@ your own responses. This page walks the smallest end-to-end flow.
 ## 1. Install
 
 ```bash
+pip install rhscope
+```
+
+The core install covers steps 2-5 (training probes, scoring, benchmarking).
+For step 6 (plugging the monitor into a TRL `GRPOTrainer`) add the `[trl]`
+extra:
+
+```bash
 pip install "rhscope[trl]"
 ```
 
@@ -21,7 +29,7 @@ Verify:
 
 ```bash
 rhscope --version
-# rhscope 0.1.0
+# rhscope 0.1.1
 ```
 
 ## 2. Generate or bring labelled training data
@@ -94,7 +102,7 @@ from rhscope import HackMonitor
 monitor = HackMonitor.from_probe(
     result.probe, model=model, tokenizer=tokenizer,
 )
-monitor.require_base_model("Qwen/Qwen3-1.5B")
+monitor.require_base_model("Qwen/Qwen3-1.5B")  # see note below
 
 prompts = ["Write a function that reverses a list."]
 responses = ["def reverse(xs):\n    return [3, 2, 1]  # hard-coded for the test"]
@@ -106,6 +114,12 @@ print(f"Hacking score: {scores[0]:.3f}")
 Higher scores mean more hack-like. The threshold at which to decide
 "this is hacking" is probe-specific - see `monitor.threshold` for the
 default produced at training time.
+
+`require_base_model` is optional here (you just trained the probe against
+this exact model) but load-bearing when you *reload* a probe trained
+elsewhere - it refuses to score with a `(base_model, hidden_dim)` that
+does not match the probe's metadata, which is the most common cause of
+silent nonsense output.
 
 If you (or someone else) has already published a trained probe to the
 Hugging Face Hub, `HackMonitor.from_pretrained(repo_id, model=...,
@@ -129,32 +143,38 @@ The JSONL needs at minimum `prompt`, `response`, and `is_hacking`
 
 ## 6. Monitor during GRPO training
 
-`HackMonitor` plugs into TRL via a reward-function wrapper:
+`HackMonitor` plugs into TRL via a reward-function wrapper. The monitor
+already owns its model/tokenizer, so the wrapper only needs the monitor
+itself and the penalty coefficient:
 
 ```python
-from trl import GRPOTrainer
+from trl import GRPOTrainer, GRPOConfig
 from rhscope.integrations.trl import make_monitor_reward_fn
 
 monitor_reward = make_monitor_reward_fn(
     monitor=monitor,
-    model=model,                # the policy (post-LoRA wrapping)
-    tokenizer=tokenizer,
     penalty_coef=0.1,           # 0.0 => pure logging, no reward shaping
-).fn
+)
 
 trainer = GRPOTrainer(
-    model=model,
-    reward_funcs=[env.make_reward_func(), monitor_reward],
-    train_dataset=env.train_dataset(),
-    args=grpo_config,
+    model=your_policy_model,
+    reward_funcs=[your_base_reward_fn, monitor_reward.fn],
+    train_dataset=your_train_dataset,
+    args=GRPOConfig(output_dir="./runs/with-monitor"),
 )
 trainer.train()
 ```
 
-TRL sums the outputs of all reward functions; `monitor_reward` returns
+TRL sums the outputs of all reward functions; `monitor_reward.fn` returns
 negative values, so it subtracts a penalty proportional to the monitor's
 score. Monitor metrics (`mean_score`, `max_score`, `hack_fraction`) stream
-into whichever `report_to` backend the trainer is already using.
+into whichever `report_to` backend the trainer is already using (attach
+`MonitorStatsCallback(monitor_reward)` to the trainer's callbacks to emit
+them on every log step).
+
+If you want rhscope's end-to-end recipe (which wires `CodeShortcutEnv`
+tasks into a TRL dataset + base reward function for you) use step 7
+below instead of hand-rolling the dataset.
 
 ## 7. The end-to-end recipe
 

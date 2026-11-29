@@ -10,8 +10,12 @@ from rhscope import (
     ProbeMetadata,
     DoMProbe,
     LogisticProbe,
+    MLPProbe,
+    OnlineProbe,
     HackMonitor,
     HackExample,
+    RefDeltaDetector,
+    EvasionDetector,
     train_probe,
     load_hack_examples,
     candidate_layers,
@@ -418,11 +422,7 @@ CLI equivalent: `rhscope train-grid`.
 ```python
 from rhscope.research import EvasionDetector
 
-detector = EvasionDetector.from_baseline(
-    baseline_probe=baseline,                        # trained at step 0
-    baseline_hack_activations=hack_0,
-    baseline_clean_activations=clean_0,
-)
+detector = EvasionDetector.from_baseline(baseline_probe=baseline)
 
 for step in eval_steps:
     hack_acts, clean_acts = collect_fresh_activations_at(step)

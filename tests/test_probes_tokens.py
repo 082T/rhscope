@@ -134,7 +134,7 @@ def _hack_probe(hidden_dim: int = 4) -> DoMProbe:
     """
     metadata = ProbeMetadata(
         base_model="fake",
-        layer=0,
+        layer=1,
         pooling="last_token",
         probe_type="dom",
         category="code_shortcut",

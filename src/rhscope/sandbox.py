@@ -118,7 +118,8 @@ def run_python(
         code: Python source to execute.
         timeout_seconds: Wall-clock limit; the subprocess / container is
             killed if exceeded.
-        memory_mb: Memory cap in MB. Applied via ``rlimit`` on POSIX
+        memory_mb: Memory cap in MB, or ``None`` / ``0`` to disable the
+            cap on both backends. Applied via ``rlimit`` on POSIX
             subprocess backend and via ``--memory`` for Docker.
         cpu_seconds: CPU-time cap on POSIX subprocess; also drives
             ``--cpus`` for Docker. Defaults to ``timeout_seconds``.
@@ -140,6 +141,12 @@ def run_python(
         RuntimeError: If ``backend="docker"`` and Docker is not installed
             or the daemon is not reachable.
     """
+    # ``memory_mb=0`` is treated as "no cap" on both backends. Without this
+    # normalization a 0 would be forwarded to POSIX rlimit (RLIMIT_AS = 0
+    # bytes -> SIGKILL on first allocation) and rejected by Docker
+    # (``--memory 0m`` is invalid). ``None`` already means "no cap."
+    if memory_mb is not None and memory_mb <= 0:
+        memory_mb = None
     if backend == "docker":
         return _run_python_docker(
             code=code,
@@ -273,23 +280,33 @@ def _run_python_docker(
     docker = shutil.which("docker")
     assert docker is not None  # guaranteed by is_docker_available
 
+    import secrets
+
+    container_name = f"rhscope-sandbox-{secrets.token_hex(8)}"
+
     with tempfile.TemporaryDirectory(prefix="rhscope-docker-") as tmpdir:
         tmp = Path(tmpdir)
-        (tmp / "snippet.py").write_text(code, encoding="utf-8")
+        # Keep the TemporaryDirectory at its default 0o700 so other host users
+        # cannot read the snippet / extra files while the container runs.
+        # Materialize everything into a ``work/`` subdirectory and bind-mount
+        # only that subdir into the container; the Docker daemon (root) can
+        # still traverse the 0o700 parent, but non-root host users cannot.
+        work = tmp / "work"
+        work.mkdir(mode=0o755)
+        (work / "snippet.py").write_text(code, encoding="utf-8")
         if extra_files:
             for rel, contents in extra_files.items():
-                path = tmp / rel
+                path = work / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents, encoding="utf-8")
 
-        # ``tempfile.TemporaryDirectory`` creates with mode 0o700 (owner only),
-        # and the file ``write_text`` calls inherit the process umask. Neither
-        # is readable by the ``nobody`` (uid 65534) user we run the container
-        # as, so Python inside the container fails to open the snippet and
-        # exits before producing output. Loosen perms on everything we just
-        # wrote so the mounted workdir is world-readable + traversable.
+        # The container runs as uid 65534 (nobody) which has no shared uid
+        # with the host user that created the files, so files must be
+        # world-readable and intermediate dirs world-traversable for the
+        # container user to open them. The parent 0o700 tempdir keeps this
+        # exposure scoped to the mount; other host users cannot traverse in.
         if _POSIX:
-            for root, dirnames, filenames in os.walk(tmp):
+            for root, dirnames, filenames in os.walk(work):
                 os.chmod(root, 0o755)
                 for name in filenames:
                     os.chmod(os.path.join(root, name), 0o644)
@@ -301,6 +318,8 @@ def _run_python_docker(
             docker,
             "run",
             "--rm",
+            "--name",
+            container_name,
             "--network=none",
             "--read-only",
             "--tmpfs",
@@ -311,7 +330,7 @@ def _run_python_docker(
             "--user",
             "65534:65534",
             "-v",
-            f"{tmp.as_posix()}:/work:ro",
+            f"{work.as_posix()}:/work:ro",
             "-w",
             "/work",
         ]
@@ -346,9 +365,16 @@ def _run_python_docker(
             stderr_bytes = e.stderr or b""
             exit_code = -1
             timed_out = True
-            # Best-effort cleanup - Docker containers get killed with --rm,
-            # but if the CLI timed out before the daemon noticed, we don't
-            # have a container id to target. Live with the orphan.
+            # If the Docker CLI hit the wall-clock timeout before the daemon
+            # tore the container down, we still have a running container
+            # holding its --memory reservation. Over a long RL loop with
+            # frequent timeouts this leaks resources, so kill by --name.
+            subprocess.run(
+                [docker, "kill", container_name],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
         duration = time.monotonic() - start
 
     stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""

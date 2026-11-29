@@ -160,7 +160,7 @@ class TestSaveLoad:
 
         unknown_meta = ProbeMetadata(
             base_model="unused",
-            layer=0,
+            layer=1,
             probe_type="totally_not_a_real_probe",
             category="general",
             hidden_dim=1,

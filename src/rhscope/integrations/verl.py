@@ -37,7 +37,7 @@ The adapter supports two batch encodings:
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
@@ -260,7 +260,3 @@ __all__ = [
     "MonitorRewardResult",
     "make_verl_reward_model",
 ]
-
-
-# Backwards-compat re-export kept out of typing.
-_ = Sequence  # silence unused-import if the module gains more helpers later

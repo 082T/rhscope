@@ -20,7 +20,6 @@ with "Closes #123" / "Refs #456".
 ## Checklist
 
 - [ ] Public API additions are documented in `docs/api_overview.md`
-- [ ] User-facing changes are noted in `CHANGELOG.md` under `[Unreleased]`
 - [ ] Non-trivial design changes were discussed in an issue first
 
 ## Notes for reviewers

@@ -110,7 +110,12 @@ def score_dpo_pairs(
     for aligning the ``model`` argument with ``monitor.base_model``.
 
     Args:
-        monitor: Loaded :class:`HackMonitor`.
+        monitor: Loaded :class:`HackMonitor`. Must be probe-backed - this
+            routine extracts activations once and scores both completions
+            against ``monitor.probe`` directly, which composite / custom
+            detectors cannot support. Build such a monitor with
+            :meth:`HackMonitor.from_probe` or
+            :meth:`HackMonitor.from_pretrained`.
         model: Policy model whose activations the probe reads. Should match
             ``monitor.base_model``.
         tokenizer: Matching tokenizer.
@@ -124,8 +129,17 @@ def score_dpo_pairs(
         :class:`DPOPairScores` carrying both score vectors.
 
     Raises:
+        TypeError: If ``monitor`` is not probe-backed.
         ValueError: If input lengths differ.
     """
+    try:
+        _ = monitor.layer  # probe-only accessor; raises AttributeError otherwise
+    except AttributeError as e:
+        raise TypeError(
+            "score_dpo_pairs requires a probe-backed HackMonitor "
+            "(composite / callable detectors are not supported). "
+            "Construct with HackMonitor.from_probe(...) or HackMonitor.from_pretrained(...)."
+        ) from e
     n = len(prompts)
     if not (len(chosen) == n == len(rejected)):
         raise ValueError(

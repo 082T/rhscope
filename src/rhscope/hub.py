@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
 
 from rhscope.io import load_probe
 from rhscope.metadata import ProbeMetadata
@@ -74,6 +73,12 @@ def resolve_probe_stem(
 
     try:
         from huggingface_hub import hf_hub_download
+        from huggingface_hub.utils import (  # type: ignore[attr-defined]
+            EntryNotFoundError,
+            GatedRepoError,
+            HfHubHTTPError,
+            RepositoryNotFoundError,
+        )
     except ImportError as e:  # pragma: no cover - import guard
         raise RuntimeError(
             "huggingface_hub is required to load probes from the Hub. "
@@ -81,20 +86,55 @@ def resolve_probe_stem(
         ) from e
 
     repo_id = str(path_or_hub_id)
+
+    def _download(filename: str) -> str:
+        return hf_hub_download(
+            repo_id=repo_id,
+            filename=filename,
+            revision=revision,
+            cache_dir=str(cache_dir) if cache_dir is not None else None,
+        )
+
     try:
-        safetensors_path = hf_hub_download(
-            repo_id=repo_id,
-            filename=PROBE_SAFETENSORS_FILENAME,
-            revision=revision,
-            cache_dir=str(cache_dir) if cache_dir is not None else None,
-        )
-        metadata_path = hf_hub_download(
-            repo_id=repo_id,
-            filename=PROBE_METADATA_FILENAME,
-            revision=revision,
-            cache_dir=str(cache_dir) if cache_dir is not None else None,
-        )
-    except Exception as e:  # pragma: no cover - network / Hub errors
+        safetensors_path = _download(PROBE_SAFETENSORS_FILENAME)
+        metadata_path = _download(PROBE_METADATA_FILENAME)
+    except RepositoryNotFoundError as e:  # pragma: no cover - network / Hub
+        raise FileNotFoundError(
+            f"Hub repo {repo_id!r} not found. Check the repo id, that it is "
+            f"public, and that your HF token (if the repo is private) has "
+            f"access."
+        ) from e
+    except GatedRepoError as e:  # pragma: no cover - network / Hub
+        raise PermissionError(
+            f"Hub repo {repo_id!r} is gated. Accept the model-access terms "
+            f"on the Hub and provide an HF token with access."
+        ) from e
+    except EntryNotFoundError as e:  # pragma: no cover - network / Hub
+        raise FileNotFoundError(
+            f"Hub repo {repo_id!r} does not contain {PROBE_SAFETENSORS_FILENAME!r} "
+            f"and/or {PROBE_METADATA_FILENAME!r} at the root. This does not look "
+            f"like an rhscope probe artifact."
+        ) from e
+    except HfHubHTTPError as e:  # pragma: no cover - network / Hub
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        if status == 401:
+            raise PermissionError(
+                f"Hub request for {repo_id!r} returned 401 Unauthorized. Run "
+                f"`huggingface-cli login` or set `HF_TOKEN`."
+            ) from e
+        raise RuntimeError(
+            f"Hub request for {repo_id!r} failed (HTTP {status}). Underlying error: {e}"
+        ) from e
+    except OSError as e:  # pragma: no cover - network / Hub
+        raise RuntimeError(
+            f"Network error while fetching {repo_id!r} from the Hub: {e}. "
+            f"Check connectivity, or fall back to a local stem."
+        ) from e
+    except Exception as e:
+        # Fallback for unexpected error types from huggingface_hub
+        # (e.g. HFValidationError on malformed repo ids, or future
+        # exception classes). Preserves the "any Hub failure becomes a
+        # FileNotFoundError at this boundary" contract.
         raise FileNotFoundError(
             f"Could not resolve probe at {path_or_hub_id!r} locally or on the Hub. "
             f"Expected either a local stem with sibling .safetensors + .json files, "
@@ -147,6 +187,10 @@ def push_probe_to_hub(
     """
     try:
         from huggingface_hub import HfApi, create_repo
+        from huggingface_hub.utils import (  # type: ignore[attr-defined]
+            HfHubHTTPError,
+            LocalTokenNotFoundError,
+        )
     except ImportError as e:  # pragma: no cover - import guard
         raise RuntimeError(
             "huggingface_hub is required to push probes to the Hub. "
@@ -166,8 +210,23 @@ def push_probe_to_hub(
     safetensors_path = local_stem.with_suffix(".safetensors")
     metadata_path = local_stem.with_suffix(".json")
 
-    create_repo(repo_id=repo_id, private=private, token=token, exist_ok=True)
+    # Preflight the token so a missing / invalid one fails with a clear
+    # message instead of the generic HTTPError that create_repo raises.
     api = HfApi(token=token)
+    try:
+        api.whoami()
+    except LocalTokenNotFoundError as e:  # pragma: no cover - auth error
+        raise RuntimeError(
+            "No Hugging Face token configured. Run `huggingface-cli login` "
+            "or set HF_TOKEN before calling push_probe_to_hub."
+        ) from e
+    except HfHubHTTPError as e:  # pragma: no cover - auth error
+        raise RuntimeError(
+            "Hugging Face token is present but not accepted by the Hub "
+            "(expired, revoked, or wrong scope). Refresh it and retry."
+        ) from e
+
+    create_repo(repo_id=repo_id, private=private, token=token, exist_ok=True)
     api.upload_file(
         path_or_fileobj=str(safetensors_path),
         path_in_repo=PROBE_SAFETENSORS_FILENAME,
@@ -199,6 +258,12 @@ def read_hub_metadata(
 
     try:
         from huggingface_hub import hf_hub_download
+        from huggingface_hub.utils import (  # type: ignore[attr-defined]
+            EntryNotFoundError,
+            GatedRepoError,
+            HfHubHTTPError,
+            RepositoryNotFoundError,
+        )
     except ImportError as e:  # pragma: no cover - import guard
         raise RuntimeError("huggingface_hub is required to read Hub metadata.") from e
 
@@ -208,7 +273,23 @@ def read_hub_metadata(
             filename=PROBE_METADATA_FILENAME,
             revision=revision,
         )
-    except Exception as e:  # pragma: no cover - network / Hub errors
+    except RepositoryNotFoundError as e:  # pragma: no cover - network / Hub
+        raise FileNotFoundError(f"Hub repo {str(path_or_hub_id)!r} not found.") from e
+    except GatedRepoError as e:  # pragma: no cover - network / Hub
+        raise PermissionError(
+            f"Hub repo {str(path_or_hub_id)!r} is gated; provide an HF token with access."
+        ) from e
+    except (EntryNotFoundError, HfHubHTTPError, OSError) as e:  # pragma: no cover
+        raise FileNotFoundError(
+            f"Could not resolve probe at {path_or_hub_id!r} locally or on the Hub. "
+            f"Expected either a local stem with sibling .safetensors + .json files, "
+            f"or a Hub repo containing {PROBE_METADATA_FILENAME!r}. "
+            f"Underlying error: {e}"
+        ) from e
+    except Exception as e:
+        # Fallback - unexpected error types (e.g. HFValidationError on
+        # a malformed repo id). Preserves the "any Hub failure becomes a
+        # FileNotFoundError at this boundary" contract.
         raise FileNotFoundError(
             f"Could not resolve probe at {path_or_hub_id!r} locally or on the Hub. "
             f"Expected either a local stem with sibling .safetensors + .json files, "
@@ -216,7 +297,3 @@ def read_hub_metadata(
             f"Underlying error: {e}"
         ) from e
     return ProbeMetadata.model_validate_json(Path(metadata_path).read_text(encoding="utf-8"))
-
-
-# A small typing shim so ``object: Any`` in helpers is not sprinkled all over.
-HubUploader = Any

@@ -83,7 +83,7 @@ class OnlineProbe(Probe):
         *,
         base_model: str,
         hidden_dim: int,
-        layer: int = 0,
+        layer: int = 1,
         pooling: PoolingStrategy = "last_token",
         category: str = "general",
     ) -> OnlineProbe:

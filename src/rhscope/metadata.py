@@ -26,10 +26,13 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "hallucinated_justification",
     "benchmark_overfitting",
 )
-"""Canonical category names aligned with RH-Detect.
+"""Suggested category names for cross-probe comparability.
 
-The ``category`` field accepts any string for extensibility, but shipping probes
-should prefer one of these names so benchmark results are directly comparable.
+The ``category`` field on :class:`ProbeMetadata` accepts any non-empty string;
+these conventions exist so independently-trained probes stay comparable when
+benchmarked against the same corpus. Only ``code_shortcut`` has a shipping
+env (:class:`rhscope.envs.CodeShortcutEnv`); users targeting the other
+categories must supply their own labelled data.
 """
 
 
@@ -40,8 +43,10 @@ class ProbeMetadata(BaseModel):
         base_model: Hugging Face model ID the probe was trained against (e.g.
             ``"Qwen/Qwen3-1.5B"``). Required at score time; a probe trained on
             model A will not score model B correctly.
-        layer: Zero-indexed transformer layer whose residual-stream (or
-            equivalent hidden-state) activations the probe consumes.
+        layer: Hugging Face ``hidden_states`` index of the transformer
+            block whose activations the probe consumes. Index ``0`` is the
+            embedding layer and is excluded (``ge=1``); the first
+            transformer-block output is index ``1``.
         pooling: How activations are pooled across the response tokens before
             scoring.
         probe_type: Discriminator used by the probe registry to dispatch
@@ -65,7 +70,7 @@ class ProbeMetadata(BaseModel):
     )
 
     base_model: str = Field(..., min_length=1)
-    layer: int = Field(..., ge=0)
+    layer: int = Field(..., ge=1)
     pooling: PoolingStrategy = "last_token"
     probe_type: str = Field(..., min_length=1)
     category: str = Field(..., min_length=1)

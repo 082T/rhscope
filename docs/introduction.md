@@ -18,9 +18,11 @@ looks healthy while the policy learns something you did not ask for.
 
 rhscope trains a **linear probe** on the policy's own hidden-state
 activations and uses it as a running monitor during RL fine-tuning.
-Probes catch hacking at ~1000x less compute than an LLM-judge monitor
-and read the model's internal representation of what it is doing
-rather than just the output text.
+Scoring is one vector dot product against the hidden state per
+rollout, against another full LLM forward pass for a judge-based
+monitor - so the probe is orders of magnitude cheaper, and reads the
+model's internal representation of what it is doing rather than just
+the output text.
 
 The library is intentionally focused on probes. Benchmark
 infrastructure, TRL / verl integration, DPO scoring, evasion detection,

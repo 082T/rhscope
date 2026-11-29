@@ -54,7 +54,7 @@ def _build_parser() -> argparse.ArgumentParser:
     train_p.add_argument(
         "--probe-type",
         default="dom",
-        choices=["dom", "logistic"],
+        choices=["dom", "logistic", "mlp"],
     )
     train_p.add_argument(
         "--layers",
@@ -208,7 +208,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Output directory; one subdir per (model, category).",
     )
-    grid_p.add_argument("--probe-type", default="dom", choices=["dom", "logistic"])
+    grid_p.add_argument("--probe-type", default="dom", choices=["dom", "logistic", "mlp"])
     grid_p.add_argument("--per-category-examples", type=int, default=2000)
     grid_p.add_argument("--general-examples", type=int, default=5000)
     grid_p.add_argument(
