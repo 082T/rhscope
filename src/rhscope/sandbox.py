@@ -282,6 +282,20 @@ def _run_python_docker(
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents, encoding="utf-8")
 
+        # ``tempfile.TemporaryDirectory`` creates with mode 0o700 (owner only),
+        # and the file ``write_text`` calls inherit the process umask. Neither
+        # is readable by the ``nobody`` (uid 65534) user we run the container
+        # as, so Python inside the container fails to open the snippet and
+        # exits before producing output. Loosen perms on everything we just
+        # wrote so the mounted workdir is world-readable + traversable.
+        if _POSIX:
+            for root, dirnames, filenames in os.walk(tmp):
+                os.chmod(root, 0o755)
+                for name in filenames:
+                    os.chmod(os.path.join(root, name), 0o644)
+                for name in dirnames:
+                    os.chmod(os.path.join(root, name), 0o755)
+
         # Build docker run command.
         cmd: list[str] = [
             docker,
