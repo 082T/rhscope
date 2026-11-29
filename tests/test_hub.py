@@ -55,7 +55,7 @@ class TestIsLocalStem:
         assert _is_local_stem(tmp_path / "nope") is False
 
     def test_hub_id_without_local_file(self) -> None:
-        assert _is_local_stem("rhscope/qwen3-1.5b-code-shortcut") is False
+        assert _is_local_stem("rhscope/qwen3-1.5b-code_shortcut") is False
 
 
 class TestResolveProbeStem:

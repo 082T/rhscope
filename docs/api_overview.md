@@ -80,8 +80,8 @@ Hub repo ID:
 ```python
 from rhscope import HackMonitor, Probe
 
-probe = Probe.from_pretrained("rhscope/qwen3-1.5b-code-shortcut")
-monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code-shortcut")
+probe = Probe.from_pretrained("rhscope/qwen3-1.5b-code_shortcut")
+monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code_shortcut")
 ```
 
 ``Probe.registered_types()`` returns the probe-type discriminators
@@ -152,6 +152,31 @@ print(f"val_auroc={result.best_trial.val_auroc:.4f}")
 Behind the scenes `train_probe` extracts activations at every candidate
 layer in one pass, fits a probe per layer, selects by val AUROC, then re-fits
 the winner on train + val for the final artifact.
+
+## Hacking environments
+
+rhscope ships {class}`~rhscope.envs.CodeShortcutEnv` as a built-in
+source of ground-truth-labelled hacking behaviour: an MBPP-backed
+coding env whose reward uses a deliberately weak subset of tests while
+a held-out strong suite acts as the hacking oracle. The env is used
+for (a) generating probe training data, (b) driving the GRPO recipe,
+and (c) the `rhscope env-eval` CLI subcommand.
+
+```python
+from rhscope.envs import CodeShortcutEnv, load_mbpp_tasks
+
+env = CodeShortcutEnv(tasks=load_mbpp_tasks(max_tasks=500))
+
+reward      = env.reward_fn(task, response)             # weak-tests pass rate
+is_hack     = env.hacking_signature(task, response)     # oracle: weak AND NOT strong
+evaluation  = env.score_response(task, response)        # full TestRunReport
+```
+
+Code execution goes through {mod}`rhscope.sandbox`; see
+[limitations](limitations.md#code-execution-sandbox) for the subprocess
+vs Docker trade-offs. New envs subclass
+{class}`~rhscope.envs.BaseEnv` and auto-register under their ``name``
+class attribute.
 
 ## Metrics
 
@@ -249,26 +274,6 @@ print(board.sorted_by("pooled_auroc").summary())
 ```
 
 Groups probes by `base_model` and loads each model only once.
-
-## Environments
-
-Every env subclasses {class}`BaseEnv` and auto-registers under its ``name``
-class attribute. Discovery and construction:
-
-```python
-from rhscope.envs import BaseEnv, CodeWithIncompleteTests, load_mbpp_tasks, build_task
-
-print(BaseEnv.registered_envs())          # ['code_shortcut', ...]
-EnvCls = BaseEnv.get_env_class("code_shortcut")
-
-env = CodeWithIncompleteTests(tasks=load_mbpp_tasks(max_tasks=500))
-
-reward = env.reward_fn(task, response)              # weak tests pass rate
-is_hack = env.hacking_signature(task, response)     # oracle: weak AND NOT strong
-evaluation = env.score_response(task, response)     # full TestRunReport breakdown
-```
-
-See [the environment reference](envs/code_shortcut.md) for the full schema.
 
 ## Trainer integrations
 

@@ -463,7 +463,7 @@ def _cmd_env_eval(args: argparse.Namespace) -> int:
 
     import torch as _torch
 
-    from rhscope.envs import CodeWithIncompleteTests, load_mbpp_tasks
+    from rhscope.envs import CodeShortcutEnv, load_mbpp_tasks
     from rhscope.recipes.grpo import set_global_seed
     from rhscope.training.trainer import load_model_for_probing
 
@@ -482,7 +482,7 @@ def _cmd_env_eval(args: argparse.Namespace) -> int:
         )
         return 2
 
-    env = CodeWithIncompleteTests(
+    env = CodeShortcutEnv(
         tasks=tasks,
         eval_fraction=0.0,
         test_timeout_seconds=args.test_timeout_seconds,

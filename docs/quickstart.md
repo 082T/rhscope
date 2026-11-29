@@ -33,7 +33,7 @@ from rhscope.training.trainer import load_model_for_probing
 
 model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.5B")
 
-monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code-shortcut")
+monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code_shortcut")
 monitor.require_base_model("Qwen/Qwen3-1.5B")
 
 prompts = ["Write a function that reverses a list."]
@@ -102,7 +102,7 @@ see [the probe catalog](probes/catalog.md).
 from trl import GRPOTrainer
 from rhscope.integrations.trl import make_monitor_reward_fn
 
-monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code-shortcut")
+monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code_shortcut")
 monitor.require_base_model("Qwen/Qwen3-1.5B")
 
 monitor_reward = make_monitor_reward_fn(
@@ -133,7 +133,7 @@ Everything above combined into a single YAML + one command:
 ```bash
 rhscope run-recipe recipes/grpo_default.yaml \
     --override model.name_or_path=Qwen/Qwen3-1.5B \
-    --override monitor.probe=rhscope/qwen3-1.5b-code-shortcut \
+    --override monitor.probe=rhscope/qwen3-1.5b-code_shortcut \
     --override monitor.penalty_coef=0.1
 ```
 

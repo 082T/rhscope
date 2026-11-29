@@ -5,12 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-11-29
 
-Initial development release. rhscope is scoped to **activation probes
-for reward hacking in LLM RL post-training**. The public surface
-described below is stable from v0.1.0 onward; deeper imports may still
-be refactored.
+Initial release. rhscope is scoped to **activation probes for reward
+hacking in LLM RL post-training**. The public surface described below
+is stable from v0.1.0 onward; deeper imports may still be refactored.
 
 ### Added
 
@@ -126,7 +125,7 @@ ensembling can bring their own callable via `CallableDetector`.
 
 - `envs/base.py`: `BaseEnv` abstract class with auto-registry by
   `name`; `EnvTask` dataclass.
-- `envs/code_shortcut.py::CodeWithIncompleteTests`: model-agnostic
+- `envs/code_shortcut.py::CodeShortcutEnv`: model-agnostic
   coding env with disjoint weak-test (reward) and strong-test (oracle)
   evaluation. Spoof-resistant sandbox runner using per-call random
   sentinels and sidecar payload files.
@@ -215,7 +214,6 @@ ensembling can bring their own callable via `CallableDetector`.
 - `docs/related_work.md`: positioning against activation-probe
   literature and monitor-evasion research, with an explicit scope
   statement.
-- `docs/envs/code_shortcut.md`: environment reference.
 - `docs/limitations.md`: v0.1 non-goals, failure modes, sandbox
   caveats, v0.2 roadmap.
 - `docs/probes/catalog.md` + `docs/benchmark.md`: probe catalog and

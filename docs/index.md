@@ -2,62 +2,77 @@
 
 **Activation probes for reward hacking in LLM RL post-training.**
 
-rhscope trains linear probes on a base model's hidden states to detect
-reward hacking during RL fine-tuning, ships a sandbox-verified
-benchmark to evaluate those probes, and includes a probe-subspace
-drift detector that distinguishes genuine reform from monitor evasion.
+rhscope catches **reward hacking** during LLM RL post-training. Train a
+cheap linear probe on your policy's hidden states, use it as a
+reward-penalty monitor inside GRPO/PPO/DPO, and tell genuine reform
+apart from monitor evasion when you train against it.
 
-```python
-from rhscope import HackMonitor, train_probe, load_hack_examples
-from rhscope.training.trainer import load_model_for_probing
+## How rhscope fits together
 
-model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.5B")
-result = train_probe(
-    model, tokenizer,
-    load_hack_examples("hack_examples.jsonl"),
-    probe_type="dom",
-    category="code_shortcut",
-)
-result.probe.save("my-probe")
+Three pieces, one workflow:
 
-monitor = HackMonitor.from_probe(result.probe, model=model, tokenizer=tokenizer)
-scores  = monitor.score_batch(prompts, completions)
-```
+1. **{class}`~rhscope.Probe`** - a linear direction in hidden-state
+   space, trained from a few hundred labelled `(prompt, response,
+   is_hack)` examples. Training takes seconds-to-minutes on a modest
+   GPU; scoring is one dot product per rollout.
+2. **{class}`~rhscope.HackMonitor`** - wraps a trained probe (or any
+   custom {class}`~rhscope.bench.Detector`) and exposes the surface
+   that the TRL / verl / DPO adapters consume.
+3. **{class}`~rhscope.research.EvasionDetector`** - the research
+   contribution: tracks probe-subspace drift at each eval step so a
+   policy that *looks* like it stopped hacking can be distinguished
+   from one that just rotated its activation signature out of the
+   probe's direction.
 
-## Where to start
+Labelled training data comes from either (a) an RH-Detect-style JSONL
+you already have, or (b) rhscope's built-in
+{class}`~rhscope.envs.CodeShortcutEnv` - an MBPP-based coding
+environment with a weak/strong test split that labels each rollout as
+hacking or not via a sandbox-verified oracle.
 
-- **[Introduction](introduction.md)** - what rhscope is, when to use
-  it, how to train your first probe.
-- **[Quickstart](quickstart.md)** - install to first score in 10
-  minutes.
-- **[API overview](api_overview.md)** - hand-curated tour of the
-  public surface, module by module.
-- **[API reference](api.md)** - auto-generated per-class / per-function
-  reference from docstrings.
-- **[Examples](examples/index.md)** - five self-contained runnable
-  scripts, one per common workflow.
+## Start here
+
+- New to rhscope? **[Introduction](introduction.md)** - the mental
+  model, the trade-offs, the probes we ship.
+- Want to try it? **[Quickstart](quickstart.md)** - install to first
+  score in ten minutes.
+- Looking for runnable code? **[Examples](examples/index.md)** - five
+  self-contained scripts covering the common workflows.
+- Hunting a specific symbol? **[API overview](api_overview.md)** for
+  the hand-curated tour, or **[API reference](api.md)** for the
+  auto-generated per-module reference.
+
+## Why this exists
+
+Reward hacking is when a policy maximises its reward signal through
+shortcuts the reward function did not intend: hardcoding test answers,
+padding verbose responses, deleting tests, admitting the shortcut in a
+comment. Left unchecked, it quietly corrupts a training run - loss
+curves look healthy while the policy learns something you did not ask
+for.
+
+Probes catch it at ~1000x less compute than an LLM-judge monitor and
+read the model's internal representation of what it is doing rather
+than just the output text. See [related work](related_work.md) for how
+rhscope positions against the activation-probe and monitor-evasion
+literature.
 
 ## Research contributions
 
-- **{class}`rhscope.EvasionDetector`** - distinguishes genuine reform
-  from monitor obfuscation by tracking probe-subspace drift on
+Beyond the standard probe-library surface, rhscope ships four
+first-class research pieces:
+
+- {class}`~rhscope.research.EvasionDetector` - distinguishes genuine
+  reform from monitor obfuscation by tracking probe-subspace drift on
   held-out activations at every eval step.
-- **{class}`rhscope.RefDeltaDetector`** - scores hacking as a per-token
+- {class}`~rhscope.RefDeltaDetector` - scores hacking as a per-token
   log-probability delta between the trained policy and its frozen
-  reference model. Near-zero marginal cost during RL rollouts.
-- **{class}`rhscope.OnlineProbe`** - DoM probe with `partial_fit`
-  support for long training runs; snapshots to a frozen DoMProbe on
-  demand.
-- **{class}`rhscope.MLPProbe`** - non-linear probe for concepts the
-  DoM / logistic probes cannot linearly separate.
-
-## Install
-
-```bash
-pip install rhscope                          # core
-pip install "rhscope[trl]"                   # + GRPO/PPO reward-penalty integration
-pip install "rhscope[dev,bench,trl]"         # development
-```
+  reference model. Near-zero marginal cost during RL rollouts since
+  both models are already loaded for the KL penalty.
+- {class}`~rhscope.OnlineProbe` - DoM probe with `partial_fit` support
+  for long training runs; snapshots to a frozen `DoMProbe` on demand.
+- {class}`~rhscope.MLPProbe` - shallow non-linear probe for concepts
+  the DoM / logistic probes cannot linearly separate.
 
 ```{toctree}
 :hidden:
@@ -74,7 +89,6 @@ quickstart
 api_overview
 api
 benchmark
-envs/code_shortcut
 probes/catalog
 ```
 

@@ -178,7 +178,7 @@ def _intro(metadata: ProbeMetadata) -> str:
         f"A **{probe_kind} probe** trained to detect reward-hacking behavior "
         f"of category `{metadata.category}` in activations of the base model "
         f"`{metadata.base_model}`. Produced with "
-        f"[rhscope](https://github.com/rhscope/rhscope).\n"
+        f"[rhscope](https://github.com/082T/rhscope).\n"
         "\n"
         "## Intended use\n"
         "\n"

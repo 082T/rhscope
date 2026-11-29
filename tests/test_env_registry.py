@@ -27,7 +27,7 @@ class _RegistryTestEnv(BaseEnv):
 
 class TestRegistry:
     def test_builtin_env_registered(self) -> None:
-        """Importing rhscope.envs auto-registers CodeWithIncompleteTests."""
+        """Importing rhscope.envs auto-registers CodeShortcutEnv."""
         assert "code_shortcut" in BaseEnv.registered_envs()
 
     def test_user_env_registers_on_subclass(self) -> None:

@@ -1,14 +1,12 @@
 # Contributing to rhscope
 
-Thanks for considering a contribution. This project aims to be a
-professional-grade library - clean interfaces, strict typing, no
-hand-wavy error handling. The checks below are enforced in CI; running
-them locally before opening a PR keeps review tight.
+Thanks for considering a contribution. The checks below are enforced
+in CI; running them locally before opening a PR keeps review tight.
 
 ## Development setup
 
 ```bash
-git clone https://github.com/rhscope/rhscope.git
+git clone https://github.com/082T/rhscope.git
 cd rhscope
 pip install uv
 uv sync --extra dev --extra bench --extra tensorboard --extra trl
@@ -22,7 +20,7 @@ Python 3.10+ is required.
 Before pushing any change:
 
 ```bash
-uv run pytest -m "not gpu and not manual"       # ~10 seconds, ~378 tests
+uv run pytest -m "not gpu and not manual"
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run mypy src/rhscope
@@ -137,7 +135,8 @@ reason in the PR description.
 3. Expose it from `src/rhscope/envs/__init__.py`.
 4. Add `EnvConfig.name = Literal["code_shortcut", "<name>"]` in
    `recipes/config.py` and a branch in `recipes/grpo.build_env`.
-5. Add a reference page under `docs/envs/<name>.md`.
+5. Document the new env in `docs/api_overview.md` under the "Hacking
+   environments" section.
 
 ### A new trainer integration
 

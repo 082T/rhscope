@@ -1,7 +1,7 @@
 """Tests for ``rhscope.envs.base``.
 
 Exercises the abstract interface through a tiny toy subclass; concrete
-environments like ``CodeWithIncompleteTests`` have their own test module.
+environments like ``CodeShortcutEnv`` have their own test module.
 """
 
 from __future__ import annotations

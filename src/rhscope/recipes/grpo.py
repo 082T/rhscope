@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from rhscope.envs import BaseEnv, CodeWithIncompleteTests, load_mbpp_tasks
+from rhscope.envs import BaseEnv, CodeShortcutEnv, load_mbpp_tasks
 from rhscope.integrations.sinks import Sink, make_sink
 from rhscope.integrations.trl import (
     MonitorRewardFn,
@@ -132,7 +132,7 @@ def build_env(config: EnvConfig) -> BaseEnv:
             f"Dataset {config.dataset!r} (split={config.split!r}) returned no usable tasks "
             f"after filtering for multi-test entries. Try a different split or dataset."
         )
-    return CodeWithIncompleteTests(
+    return CodeShortcutEnv(
         tasks=tasks,
         eval_fraction=config.eval_fraction,
         reward_threshold=config.reward_threshold,
