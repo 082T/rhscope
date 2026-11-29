@@ -15,8 +15,15 @@ import pytest
 import torch
 
 from rhscope.envs.code_shortcut import CodeShortcutEnv, build_task
-from rhscope.recipes.config import EnvConfig
+from rhscope.recipes.config import (
+    EnvConfig,
+    GRPOHyperparameters,
+    LoggingConfig,
+    ModelConfig,
+    RecipeConfig,
+)
 from rhscope.recipes.grpo import (
+    _build_grpo_config,
     _make_reward_func,
     _resolve_dtype,
     build_env,
@@ -41,6 +48,45 @@ class TestSetGlobalSeed:
     def test_runs_without_error(self) -> None:
         set_global_seed(0)
         set_global_seed(42)
+
+
+class TestBuildGRPOConfig:
+    """Guards against TRL API drift.
+
+    The full integration test (``TestGRPORecipeIntegration``) loads a 1B model
+    and is gated behind ``@pytest.mark.gpu``. This smaller test exercises the
+    exact ``trl.GRPOConfig`` construction path with every supported field, so
+    CI catches a kwarg mismatch the next time TRL renames or removes a field.
+    """
+
+    def test_builds_against_installed_trl(self) -> None:
+        pytest.importorskip("trl")
+        import trl
+
+        config = RecipeConfig(
+            model=ModelConfig(name_or_path="unused/placeholder", dtype="float32"),
+            grpo=GRPOHyperparameters(
+                num_generations=2,
+                max_steps=1,
+                per_device_train_batch_size=1,
+                gradient_accumulation_steps=1,
+                max_completion_length=32,
+            ),
+            logging=LoggingConfig(report_to="none"),
+        )
+        # TypeError here means a kwarg we pass is no longer in GRPOConfig - API drift.
+        # ValueError from GRPOConfig.__post_init__ (e.g. bf16 on a CPU-only CI host)
+        # means our kwargs were accepted and the environment check failed later; that
+        # is not drift and should not fail this test.
+        try:
+            grpo_cfg = _build_grpo_config(config)
+        except TypeError as e:
+            pytest.fail(f"TRL API drift: {e}")
+        except ValueError:
+            return
+        assert isinstance(grpo_cfg, trl.GRPOConfig)
+        assert grpo_cfg.max_steps == 1
+        assert grpo_cfg.max_completion_length == 32
 
 
 class TestBuildEnvRejections:
@@ -183,7 +229,6 @@ class TestGRPORecipeIntegration:
                 max_steps=1,
                 per_device_train_batch_size=1,
                 gradient_accumulation_steps=1,
-                max_prompt_length=64,
                 max_completion_length=32,
             ),
             logging=LoggingConfig(

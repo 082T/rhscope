@@ -58,10 +58,10 @@ Example::
 Status
 ------
 
-This is v0.2 research-adjacent work. The theory is sound and matches
-findings in the recent monitor-evasion literature (2026); numerical
-thresholds for "obfuscation" versus "reform" should be calibrated on
-your own policy and task before being taken as gospel.
+Research-adjacent. The theory is sound and matches findings in the
+recent monitor-evasion literature (2026); numerical thresholds for
+"obfuscation" versus "reform" should be calibrated on your own policy
+and task before being taken as gospel.
 """
 
 from __future__ import annotations

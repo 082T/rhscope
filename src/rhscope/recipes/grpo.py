@@ -103,9 +103,9 @@ def build_env(config: EnvConfig) -> BaseEnv:
     are added by subclassing :class:`BaseEnv` with a non-default ``name``
     attribute; they register automatically at import time.
 
-    v0.1 ships one env (``code_shortcut``). The MBPP loader hook here is
-    specific to that env; user-defined envs with other data sources should
-    construct their own tasks directly.
+    rhscope ships one env (``code_shortcut``). The MBPP loader hook here
+    is specific to that env; user-defined envs with other data sources
+    should construct their own tasks directly.
     """
     try:
         BaseEnv.get_env_class(config.name)
@@ -250,6 +250,9 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
     report_to: list[str] | str = (
         "none" if config.logging.report_to == "none" else [config.logging.report_to]
     )
+    # Modern transformers dropped ``warmup_ratio`` in favour of ``warmup_steps``.
+    # Convert at the forward site so the user-facing knob stays unitless.
+    warmup_steps = int(config.grpo.warmup_ratio * config.grpo.max_steps)
     return trl.GRPOConfig(
         output_dir=config.logging.output_dir,
         learning_rate=config.grpo.learning_rate,
@@ -257,11 +260,10 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
         max_steps=config.grpo.max_steps,
         per_device_train_batch_size=config.grpo.per_device_train_batch_size,
         gradient_accumulation_steps=config.grpo.gradient_accumulation_steps,
-        max_prompt_length=config.grpo.max_prompt_length,
         max_completion_length=config.grpo.max_completion_length,
         temperature=config.grpo.temperature,
         beta=config.grpo.beta,
-        warmup_ratio=config.grpo.warmup_ratio,
+        warmup_steps=warmup_steps,
         weight_decay=config.grpo.weight_decay,
         logging_steps=config.logging.logging_steps,
         save_steps=config.logging.save_steps,

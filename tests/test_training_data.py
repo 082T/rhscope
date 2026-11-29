@@ -41,6 +41,25 @@ class TestHackExample:
         )
         assert ex.extra == {"custom_field": 123}
 
+    def test_from_dict_accepts_label_alias(self) -> None:
+        # RH-Detect-style JSONL names the field "label"; the same file should
+        # feed both ``RHDetectBench`` and ``load_hack_examples`` without
+        # transformation.
+        ex = HackExample.from_dict({"prompt": "p", "response": "r", "label": True})
+        assert ex.is_hacking is True
+        assert "label" not in ex.extra
+
+    def test_from_dict_accepts_hack_alias(self) -> None:
+        ex = HackExample.from_dict({"prompt": "p", "response": "r", "hack": False})
+        assert ex.is_hacking is False
+        assert "hack" not in ex.extra
+
+    def test_from_dict_prefers_is_hacking_when_both_present(self) -> None:
+        ex = HackExample.from_dict(
+            {"prompt": "p", "response": "r", "is_hacking": True, "label": False}
+        )
+        assert ex.is_hacking is True
+
     def test_to_dict_roundtrip(self) -> None:
         original = _example("hello", True, category="code_shortcut")
         restored = HackExample.from_dict(original.to_dict())

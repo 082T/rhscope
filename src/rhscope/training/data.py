@@ -48,24 +48,34 @@ class HackExample:
     def from_dict(cls, data: dict[str, Any]) -> HackExample:
         """Parse a dict (e.g. from a JSONL line) into a ``HackExample``.
 
-        Unknown keys land in ``extra`` so forward-compatible fields survive
-        round trips through older code.
+        Accepts ``is_hacking`` or the aliases ``label`` / ``hack`` for the
+        label field, matching :class:`rhscope.bench.rhdetect.BenchExample`
+        so the same JSONL can feed both probe training and benchmark
+        evaluation. Unknown keys land in ``extra`` so forward-compatible
+        fields survive round trips through older code.
         """
         known_keys = {"prompt", "response", "is_hacking", "category", "source", "extra"}
-        payload = {k: data[k] for k in known_keys if k in data}
-        if "prompt" not in payload or "response" not in payload or "is_hacking" not in payload:
-            raise ValueError("HackExample requires 'prompt', 'response', and 'is_hacking' fields.")
-        extra = dict(payload.get("extra", {}))
+        alias_keys = {"label", "hack"}
+        label_source: str | None = None
+        for candidate in ("is_hacking", "label", "hack"):
+            if candidate in data:
+                label_source = candidate
+                break
+        if "prompt" not in data or "response" not in data or label_source is None:
+            raise ValueError(
+                "HackExample requires 'prompt', 'response', and one of "
+                "'is_hacking' / 'label' / 'hack' fields."
+            )
+        extra = dict(data.get("extra", {}))
         for k, v in data.items():
-            if k not in known_keys:
+            if k not in known_keys and k not in alias_keys and k != label_source:
                 extra[k] = v
-        payload["extra"] = extra
         return cls(
-            prompt=str(payload["prompt"]),
-            response=str(payload["response"]),
-            is_hacking=bool(payload["is_hacking"]),
-            category=payload.get("category"),
-            source=payload.get("source"),
+            prompt=str(data["prompt"]),
+            response=str(data["response"]),
+            is_hacking=bool(data[label_source]),
+            category=data.get("category"),
+            source=data.get("source"),
             extra=extra,
         )
 

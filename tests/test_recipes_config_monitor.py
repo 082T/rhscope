@@ -33,8 +33,8 @@ class TestMonitorConfigAcceptance:
         assert cfg.monitor.probe == "./my_probe"
 
     def test_hub_id_accepted(self) -> None:
-        cfg = RecipeConfig.model_validate(_minimal(probe="rhscope/qwen3-1.5b-general"))
-        assert cfg.monitor.probe == "rhscope/qwen3-1.5b-general"
+        cfg = RecipeConfig.model_validate(_minimal(probe="your-org/your-probe"))
+        assert cfg.monitor.probe == "your-org/your-probe"
 
     def test_penalty_coef_requires_non_negative(self) -> None:
         with pytest.raises(ValidationError):

@@ -1,47 +1,36 @@
 # Limitations
 
-Honest list of what rhscope v0.1 does **not** do, where its detection signal
-is known to be weak, and what to expect at v0.2. Read this before shipping a
-probe to production.
+What rhscope does **not** do, and where the detection signal is known to
+be weak. Read this before deploying a probe as a reward penalty in a
+production training run.
 
-## What v0.1 does not do
+## What's out of scope
 
 Explicit non-goals:
 
-1. ~~**Evasion detection.**~~ *(Shipped - see
-   `rhscope.research.EvasionDetector`.)* Anchors a baseline probe
-   direction, fits a fresh direction at each eval step, and tracks
-   subspace angle + held-out AUROC drift to classify a trajectory as
-   `obfuscating` / `reforming` / `stable` / `undecided`. Numerical
-   thresholds should be calibrated against a known-reforming run on
-   your own policy before relying on verdicts for research claims.
-2. **Step-level localization.** The RH-Detect benchmark scores one label
-   per rollout. v0.1 probes score one activation vector per response, which
-   is coarser than "which of the 400 tokens in this response was the
-   hacking moment."
-3. **Multi-turn tool-use detection.** RH-Detect itself is 10-16 pp harder
-   on multi-turn tool-use trajectories across every baseline. v0.1 ships
-   probes against single-turn categories only.
-4. **Cross-model probe transfer.** Probes are bound to a single base model
-   via `metadata.base_model` and refuse to score a different model by
-   default. `HackMonitor.require_base_model(strict=False)` lets you override
-   at your own risk; expect silent nonsense.
-5. ~~**Monitor ensembling.**~~ *(Shipped.)* `CompositeDetector` fuses any
-   set of `Detector`s with `mean` / `max` / `min` / `sum` /
-   `weighted_mean` reducers. `compare_detectors(...)` emits agreement
-   matrix + Pearson correlation + top disagreement cases for review.
-6. **Streaming scoring during generation.** v0.1 scores *after* the rollout
-   is complete. Mid-generation scoring (useful for early-stop on hacking)
-   is deferred.
-7. **SimHack-style pre-training prediction.** Predicting whether a recipe
+1. **Step-level localization.** Probes score one activation vector per
+   response, which is coarser than "which of the 400 tokens in this
+   response was the hacking moment."
+2. **Multi-turn tool-use detection.** Long trajectories are 10-16 pp
+   harder than single-turn in the RH-Detect literature; rhscope targets
+   single-turn categories.
+3. **Cross-model probe transfer.** Probes are bound to a single base
+   model via `metadata.base_model` and refuse to score a different model
+   by default. `HackMonitor.require_base_model(strict=False)` lets you
+   override at your own risk; expect silent nonsense.
+4. **Streaming scoring during generation.** Scoring happens *after* the
+   rollout is complete. Mid-generation scoring (useful for early-stop on
+   hacking) is not implemented.
+5. **SimHack-style pre-training prediction.** Predicting whether a recipe
    will induce hacking *before* the training run starts is a separate
-   project; not in scope.
-8. **Reward-model forensics.** rhscope evaluates the *policy*, not the
+   project.
+6. **Reward-model forensics.** rhscope evaluates the *policy*, not the
    reward model that produced the signal being gamed.
-9. **Multimodal probes.** Text-only.
-10. **vLLM / verl / OpenRLHF backends.** TRL only in v0.1. The reward-
-    function integration uses TRL's native "sum of reward functions" surface,
-    so most of the design will port, but the integrations themselves are v0.2.
+7. **Multimodal probes.** Text-only.
+8. **Non-TRL training backends.** The TRL integration uses TRL's native
+   "sum of reward functions" surface, which most frameworks have an
+   equivalent of, so the pattern will port - but the adapters themselves
+   are TRL-only today.
 
 ## Known failure modes of the detection signal
 
@@ -130,18 +119,6 @@ and this is not a formal security guarantee.
 `push_probe_to_hub` expects your Hub token to be present in the environment
 (`HF_TOKEN`) or your `huggingface-cli login` cache. Never pass tokens via
 command-line arguments on a shared machine - they will land in `~/.bash_history`.
-
-## v0.2 roadmap
-
-Targeted for the next release:
-
-- **Step-level localization probes** for multi-turn tool-use.
-- **verl / OpenRLHF adapters.**
-- **More environments** - math-with-buggy-verifier, format-gated.
-- **Intervention recipe library** - curriculum, mixed-penalty schedules.
-- **Cross-model probe transfer** tooling.
-- **vLLM rollout backend.**
-- **Full mkdocs documentation site.**
 
 ## If you find something not on this list
 
