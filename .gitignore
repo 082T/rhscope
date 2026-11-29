@@ -62,3 +62,7 @@ artifacts/
 # Sphinx build output
 docs/_build/
 docs/_autosummary/
+
+# Local-only workspaces and artifacts (not shipped, not versioned)
+testing/
+about.pdf
