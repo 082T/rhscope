@@ -72,12 +72,11 @@ docs = [
 [project.scripts]
 rhscope = "rhscope.cli:main"
 
-# [project.urls]
-# Homepage      = "https://github.com/<your-org>/rhscope"
-# Documentation = "https://github.com/<your-org>/rhscope#readme"
-# Issues        = "https://github.com/<your-org>/rhscope/issues"
-# Changelog     = "https://github.com/<your-org>/rhscope/blob/main/CHANGELOG.md"
-# Uncomment and fill in once the repository is published.
+[project.urls]
+Homepage      = "https://github.com/082T/rhscope"
+Documentation = "https://082t.github.io/rhscope/"
+Issues        = "https://github.com/082T/rhscope/issues"
+Changelog     = "https://github.com/082T/rhscope/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rhscope"]

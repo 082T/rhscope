@@ -106,7 +106,7 @@ preds  = monitor.predict_batch(prompts, responses) # score >= threshold
 `HackMonitor.require_base_model("...")` fails loudly on a probe/policy
 mismatch. Probe-specific accessors (`base_model`, `layer`, `pooling`,
 `category`, `hidden_dim`, `metadata`, `probe`, `score(activations)`)
-are only valid for probe-backed monitors; they raise :class:`AttributeError`
+are only valid for probe-backed monitors; they raise {class}`AttributeError`
 when the wrapped detector is something else (a composite you built, a
 `CallableDetector` wrapping a custom scorer, etc).
 
@@ -252,7 +252,7 @@ Groups probes by `base_model` and loads each model only once.
 
 ## Environments
 
-Every env subclasses :class:`BaseEnv` and auto-registers under its ``name``
+Every env subclasses {class}`BaseEnv` and auto-registers under its ``name``
 class attribute. Discovery and construction:
 
 ```python
@@ -274,7 +274,7 @@ See [the environment reference](envs/code_shortcut.md) for the full schema.
 
 ### Backend-agnostic primitive
 
-All framework integrations compose over :class:`MonitorPenaltyAdapter`:
+All framework integrations compose over {class}`MonitorPenaltyAdapter`:
 
 ```python
 from rhscope.integrations.base import MonitorPenaltyAdapter
@@ -483,7 +483,7 @@ specific packages to extras:
 - `[wandb]` pulls in `wandb` - for the W&B sink.
 
 When an optional feature is used without its extras installed, rhscope
-raises :class:`rhscope.MissingDependencyError` with a precise install
-command. :class:`MissingDependencyError` is a subclass of
-:class:`RuntimeError` so existing ``except RuntimeError`` blocks continue
+raises {class}`rhscope.MissingDependencyError` with a precise install
+command. {class}`MissingDependencyError` is a subclass of
+{class}`RuntimeError` so existing ``except RuntimeError`` blocks continue
 to catch it.

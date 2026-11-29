@@ -24,14 +24,14 @@ detector - all of these are first-class. LLM-as-judge and
 heuristic/rule-based detectors are *not* shipped; that scope belongs
 elsewhere, and users who want to ensemble rhscope with an external
 detector can do so through the `Detector` protocol and
-:class:`CompositeDetector`.
+{class}`CompositeDetector`.
 
 ## What it is used for
 
 Three practical scenarios:
 
 1. **Monitoring an RL post-training run.** Attach a probe-backed
-   :class:`HackMonitor` to your TRL `GRPOTrainer` as a reward function.
+   {class}`HackMonitor` to your TRL `GRPOTrainer` as a reward function.
    Every rollout gets a score and those scores land in TensorBoard /
    wandb alongside your loss curves. You can watch the hacking rate
    rise before it shows up as a downstream regression.
@@ -42,7 +42,7 @@ Three practical scenarios:
    composition - no subclassing, no fragile callbacks. The same
    pattern works with verl.
 3. **Cleaning preference data for DPO / IPO / KTO.**
-   :func:`score_dpo_pairs` scores the chosen and rejected completion
+   {func}`score_dpo_pairs` scores the chosen and rejected completion
    of every preference pair and flags cases where the *chosen*
    completion is more hack-like than the rejected - i.e. your
    preference data is actively rewarding hacking. Filter those pairs
@@ -68,12 +68,12 @@ Trade-offs to know up front:
   examples. You can curate from an RH-Detect-style dataset or generate
   them from the `CodeWithIncompleteTests` env.
 - **Base-model bound.** A probe trained on `Qwen3-1.5B` activations is
-  not valid for `Llama-3.2-3B`. :meth:`HackMonitor.require_base_model`
+  not valid for `Llama-3.2-3B`. {meth}`HackMonitor.require_base_model`
   enforces this loudly.
 - **Can be evaded under adversarial pressure.** A policy trained
   against a probe penalty can learn to rotate its activation signature
   off the probe direction. This is exactly the failure mode
-  :class:`rhscope.research.EvasionDetector` exists to catch.
+  {class}`rhscope.research.EvasionDetector` exists to catch.
 
 ## The probes we ship
 
@@ -88,8 +88,8 @@ Trade-offs to know up front:
   can update during streaming RL rollouts; `snapshot()` freezes it to
   a regular `DoMProbe` on demand.
 
-All four speak the same :meth:`fit`, :meth:`score`, :meth:`save`,
-:meth:`load` surface and round-trip through the same SafeTensors +
+All four speak the same {meth}`fit`, {meth}`score`, {meth}`save`,
+{meth}`load` surface and round-trip through the same SafeTensors +
 JSON-sidecar persistence.
 
 ## Installation
@@ -163,7 +163,7 @@ can learn to *obfuscate* rather than *reform* - keep the signal
 visible and compare against a baseline run.
 
 For verl, swap in
-:class:`rhscope.integrations.verl.MonitorRewardModel`; the signature
+{class}`rhscope.integrations.verl.MonitorRewardModel`; the signature
 mirrors verl's reward-model surface.
 
 ## Filter preference data
@@ -183,7 +183,7 @@ scored as *more* hack-like than the rejected one.
 
 rhscope ships probes. If you want to ensemble a probe with an external
 LLM-as-judge or a custom rule, wrap your scoring function with
-:class:`CallableDetector` and feed it to :class:`CompositeDetector`:
+{class}`CallableDetector` and feed it to {class}`CompositeDetector`:
 
 ```python
 from rhscope.bench import CallableDetector, CompositeDetector
@@ -209,13 +209,13 @@ drive the monitored hacking rate down:
    the probe no longer fires (**obfuscation** / **evasion**).
 
 Scalar hack-rate curves cannot distinguish them.
-:class:`rhscope.research.EvasionDetector` anchors a baseline probe
+{class}`rhscope.research.EvasionDetector` anchors a baseline probe
 direction, refits a fresh direction on new labelled activations at
 each eval step, and tracks both the subspace angle and the AUROC of
 baseline / current directions on held-out data. Classifies the
 trajectory as `reforming` / `obfuscating` / `stable` / `undecided`.
 
-A second research detector, :class:`rhscope.RefDeltaDetector`, scores
+A second research detector, {class}`rhscope.RefDeltaDetector`, scores
 the per-token log-probability delta between the trained policy and
 its frozen reference model - a cheap signal that uses both models you
 already have loaded for the KL penalty. Positioning against the
