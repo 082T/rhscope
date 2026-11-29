@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.installed.cfg
+
+# uv / virtualenv
+.venv/
+venv/
+env/
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# HF Hub cache (local only; not shipped)
+.cache/
+hf_cache/
+
+# Scratch
+scratch/
+tmp/
+*.ipynb_checkpoints/
+
+# Logs
+*.log
+runs/
+wandb/
+tensorboard_logs/
+
+# Datasets / checkpoints / artifacts
+datasets/*/
+!datasets/.gitkeep
+checkpoints/
+artifacts/
+*.safetensors
+*.bin
+*.ckpt
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Sphinx build output
+docs/_build/
+docs/_autosummary/
