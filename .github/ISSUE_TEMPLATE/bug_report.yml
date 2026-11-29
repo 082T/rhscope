@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a reproducible defect in rhscope.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please include enough detail that a
+        maintainer can reproduce the issue without further back-and-forth.
+
+        **Security issues** should NOT be filed here. See
+        [SECURITY.md](../SECURITY.md) for private reporting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences describing what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: |
+        A short Python snippet (or CLI invocation) that reproduces the
+        bug. Prefer something runnable without external data.
+      render: python
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What actually happened? Include tracebacks verbatim.
+    validations:
+      required: true
+
+  - type: input
+    id: rhscope-version
+    attributes:
+      label: rhscope version
+      placeholder: "0.1.0.dev0 (output of `rhscope --version`)"
+    validations:
+      required: true
+
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      placeholder: "3.11.x"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "Ubuntu 22.04 / macOS 14 / Windows 11"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extras
+    attributes:
+      label: Installed extras
+      description: |
+        Which optional-dependency extras do you have installed?
+        (`trl`, `openai`, `anthropic`, `tensorboard`, `wandb`, `bench`)
+      placeholder: "trl, openai"
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: |
+        Hardware, cloud environment, base model, probe source, anything
+        else that could be relevant.

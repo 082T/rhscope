@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest a feature, API, or integration.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: |
+        What are you trying to accomplish? What is the concrete scenario
+        that the current API does not cover?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: |
+        If you have a design in mind, sketch it. Otherwise describe the
+        behaviour you would like to see without prescribing the shape.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you have tried; other libraries that solve the same problem.
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links to papers, related issues, upstream discussions.

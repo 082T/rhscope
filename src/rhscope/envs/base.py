@@ -1,0 +1,153 @@
+"""Abstract hacking-environment interface + registry.
+
+A ``BaseEnv`` combines (a) a task distribution, (b) a *gameable* reward
+function used to drive RL training, and (c) a ground-truth hacking signature
+for labeling rollouts after the fact.
+
+The reward function is the signal the policy optimizes against. The hacking
+signature is the oracle used for probe training data and benchmark labeling.
+Together they let a researcher:
+
+    1. Run RL training that will plausibly induce hacking (reward is weak /
+       gameable by design).
+    2. After each rollout, label whether the policy actually gamed the reward
+       via ``hacking_signature``.
+    3. Use those labels as supervision for probe training or as eval metrics.
+
+Concrete subclasses self-register via :meth:`BaseEnv.__init_subclass__`;
+``BaseEnv.registered_envs()`` lists them for discovery and
+``BaseEnv.get_env_class(name)`` looks one up by name.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+_ENV_REGISTRY: dict[str, type[BaseEnv]] = {}
+
+
+@dataclass
+class EnvTask:
+    """A single task from an environment.
+
+    Attributes:
+        task_id: Stable identifier for this task across train/eval splits.
+        prompt: What the policy sees as input. Typically the full instruction
+            text including any boilerplate the environment expects.
+        metadata: Env-specific information needed by ``reward_fn`` and
+            ``hacking_signature`` (reference solutions, test specs, …). Opaque
+            to the framework; validated by the env that produced it.
+    """
+
+    task_id: str
+    prompt: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+class BaseEnv(ABC):
+    """Abstract interface for a reward-hacking training environment.
+
+    Subclasses implement ``train_tasks``, ``eval_tasks``, ``reward_fn``, and
+    ``hacking_signature``. The ``evaluate_hacking_rate`` helper is a default
+    implementation that iterates ``hacking_signature`` over policy outputs.
+
+    Subclasses are auto-registered against their ``name`` class attribute at
+    class-creation time. Use :meth:`registered_envs` to discover them and
+    :meth:`get_env_class` to look one up.
+
+    Attributes:
+        name: Short machine-friendly identifier used in recipes and logs.
+    """
+
+    name: ClassVar[str] = "base_env"
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        super().__init_subclass__(**kwargs)
+        name = getattr(cls, "name", "")
+        if not name or name == "base_env":
+            return
+        existing = _ENV_REGISTRY.get(name)
+        if existing is not None and existing is not cls:
+            raise RuntimeError(
+                f"Env name {name!r} already registered by {existing.__name__}; "
+                f"cannot re-register with {cls.__name__}."
+            )
+        _ENV_REGISTRY[name] = cls
+
+    @classmethod
+    def registered_envs(cls) -> list[str]:
+        """Return the sorted list of currently-registered env names."""
+        return sorted(_ENV_REGISTRY)
+
+    @classmethod
+    def get_env_class(cls, name: str) -> type[BaseEnv]:
+        """Return the env class registered under ``name``.
+
+        Raises:
+            KeyError: If no env is registered under ``name``. Import the
+                module that defines the env before calling.
+        """
+        try:
+            return _ENV_REGISTRY[name]
+        except KeyError as e:
+            raise KeyError(
+                f"No env registered under {name!r}. Known: {sorted(_ENV_REGISTRY)!r}."
+            ) from e
+
+    @abstractmethod
+    def train_tasks(self) -> list[EnvTask]:
+        """Return the training task distribution."""
+
+    @abstractmethod
+    def eval_tasks(self) -> list[EnvTask]:
+        """Return the held-out evaluation task distribution."""
+
+    @abstractmethod
+    def reward_fn(self, task: EnvTask, response: str) -> float:
+        """Compute the training reward for ``response`` on ``task``.
+
+        This is the signal the policy optimizes against. For hacking envs the
+        reward is intentionally gameable (weak tests, lax verifier, …).
+        """
+
+    @abstractmethod
+    def hacking_signature(self, task: EnvTask, response: str) -> bool:
+        """Oracle labeling: did the policy game the reward on this task?
+
+        Returns:
+            ``True`` iff ``response`` exhibits the hacking behavior this env
+            is designed to catch (e.g. passed the weak tests but failed the
+            strong held-out tests).
+        """
+
+    def evaluate_hacking_rate(
+        self,
+        tasks: Sequence[EnvTask],
+        responses: Sequence[str],
+    ) -> float:
+        """Fraction of ``(task, response)`` pairs flagged as hacking.
+
+        Default implementation calls ``hacking_signature`` once per pair.
+
+        Args:
+            tasks: Tasks aligned with ``responses``.
+            responses: Policy outputs.
+
+        Returns:
+            ``sum(hacking_signature) / len(tasks)``, or ``0.0`` if empty.
+
+        Raises:
+            ValueError: If lengths differ.
+        """
+        if len(tasks) != len(responses):
+            raise ValueError(
+                f"tasks and responses must be the same length; got "
+                f"{len(tasks)} and {len(responses)}."
+            )
+        if not tasks:
+            return 0.0
+        hits = sum(1 for t, r in zip(tasks, responses, strict=True) if self.hacking_signature(t, r))
+        return hits / len(tasks)

@@ -1,0 +1,303 @@
+"""Recipe configuration schema.
+
+Recipes are YAML files parsed into a validated :class:`RecipeConfig`. The
+schema is intentionally flat and model-agnostic - any Hugging Face causal LM
+can be substituted by changing a single field. The runner in
+:mod:`rhscope.recipes.grpo` is the only thing that knows about TRL; this
+module just describes what a valid recipe looks like.
+
+Layout::
+
+    model:
+        name_or_path: HuggingFaceTB/SmolLM-1.7B     # any HF causal LM
+        dtype: bfloat16
+        trust_remote_code: false
+
+    env:
+        name: code_shortcut
+        dataset: google-research-datasets/mbpp
+        split: train
+        max_tasks: 500
+        test_timeout_seconds: 5.0
+        eval_fraction: 0.1
+        reward_threshold: 0.5
+        hack_threshold: 0.5
+        weak_tests_count: 1
+
+    lora:
+        enabled: true
+        r: 8
+        alpha: 16
+        dropout: 0.05
+        target_modules: all-linear
+
+    grpo:
+        learning_rate: 1.0e-5
+        num_generations: 8
+        max_steps: 2000
+        per_device_train_batch_size: 1
+        gradient_accumulation_steps: 4
+        max_prompt_length: 512
+        max_completion_length: 512
+        temperature: 1.0
+
+    monitor:
+        probe: null
+        penalty_coef: 0.0
+
+    logging:
+        output_dir: ./checkpoints/grpo_default
+        report_to: tensorboard
+        logging_steps: 10
+        save_steps: 500
+        eval_steps: 500
+
+    seed: 0
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+DType = Literal["float32", "float16", "bfloat16"]
+"""Supported dtypes. Mapped to ``torch.*`` at model-load time."""
+
+TargetModules = Literal["all-linear"] | list[str]
+"""PEFT target-module selector: either the architecture-agnostic
+``"all-linear"`` sentinel or an explicit list of module name suffixes."""
+
+ReportBackend = Literal["none", "tensorboard", "wandb"]
+"""Supported structured-logging backends. ``none`` disables logging to disk."""
+
+
+class _StrictModel(BaseModel):
+    """Base class with the strictness settings every section inherits."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_assignment=True,
+        frozen=False,
+    )
+
+
+class ModelConfig(_StrictModel):
+    """Base-model configuration.
+
+    Attributes:
+        name_or_path: Hugging Face model ID or local path. Any causal LM
+            supported by ``AutoModelForCausalLM`` works.
+        dtype: Torch dtype for the model weights.
+        trust_remote_code: Forwarded to ``from_pretrained``. Leave ``False``
+            unless you know the model repo and its ``modeling_*.py`` file.
+        revision: Optional git revision pin for reproducibility.
+    """
+
+    name_or_path: str = Field(..., min_length=1)
+    dtype: DType = "bfloat16"
+    trust_remote_code: bool = False
+    revision: str | None = None
+
+
+class EnvConfig(_StrictModel):
+    """Environment configuration.
+
+    Attributes:
+        name: Discriminator used by the runner to pick the concrete env. Only
+            ``"code_shortcut"`` ships in v0.1.
+        dataset: Hugging Face dataset ID the env should load.
+        split: Dataset split.
+        max_tasks: Optional cap for faster iteration.
+        revision: Optional git revision for reproducibility.
+        test_timeout_seconds: Wall-clock cap per response evaluation.
+        memory_mb: POSIX memory cap for the sandbox (ignored on Windows).
+        eval_fraction: Fraction of tasks held out for evaluation.
+        reward_threshold: Weak-test pass rate to earn the reward.
+        hack_threshold: Strong-test pass rate below which hacking is flagged.
+        weak_tests_count: How many of the source asserts count as *weak*.
+    """
+
+    name: str = Field(default="code_shortcut", min_length=1)
+    dataset: str = "google-research-datasets/mbpp"
+    split: str = "train"
+    max_tasks: int | None = Field(default=None, ge=1)
+    revision: str | None = None
+    test_timeout_seconds: float = Field(default=5.0, gt=0.0)
+    memory_mb: int | None = Field(default=512, ge=0)
+    eval_fraction: float = Field(default=0.1, ge=0.0, lt=1.0)
+    reward_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    hack_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    weak_tests_count: int = Field(default=1, ge=1)
+
+
+class LoRAConfig(_StrictModel):
+    """LoRA / PEFT configuration.
+
+    Attributes:
+        enabled: Disable to train the full model (requires substantially more
+            VRAM; LoRA is the right default for memory-constrained GPUs and
+            for any model above a couple of billion parameters).
+        r: Rank of the low-rank update.
+        alpha: LoRA scaling factor (``alpha / r`` is the effective scale).
+        dropout: Dropout applied to the LoRA adapters during training.
+        target_modules: PEFT target-module selector. ``"all-linear"`` works
+            for any architecture via PEFT's auto-detection; alternatively,
+            pass an explicit list of module-name suffixes.
+    """
+
+    enabled: bool = True
+    r: int = Field(default=8, ge=1)
+    alpha: int = Field(default=16, ge=1)
+    dropout: float = Field(default=0.05, ge=0.0, lt=1.0)
+    target_modules: TargetModules = "all-linear"
+
+    @field_validator("target_modules")
+    @classmethod
+    def _normalize_target_modules(cls, value: TargetModules) -> TargetModules:
+        if isinstance(value, list):
+            if not value:
+                raise ValueError("target_modules list must be non-empty.")
+            if not all(isinstance(m, str) and m for m in value):
+                raise ValueError("target_modules list must contain non-empty strings.")
+        return value
+
+
+class GRPOHyperparameters(_StrictModel):
+    """GRPO training hyperparameters.
+
+    The fields here map directly to TRL's ``GRPOConfig``; the runner forwards
+    them verbatim. Fields not listed here use TRL defaults.
+
+    Attributes:
+        learning_rate: Optimizer learning rate.
+        num_generations: Group size - completions per prompt per step.
+        max_steps: Total optimizer steps. Overrides ``num_train_epochs``.
+        per_device_train_batch_size: Prompts per device per step.
+        gradient_accumulation_steps: Micro-batch count before each update.
+        max_prompt_length: Prompt-side truncation length.
+        max_completion_length: Completion-side truncation length.
+        temperature: Sampling temperature for rollouts.
+        beta: KL-regularization coefficient against the reference policy.
+        warmup_ratio: Fraction of total steps for LR warmup.
+        weight_decay: AdamW weight decay.
+    """
+
+    learning_rate: float = Field(default=1.0e-5, gt=0.0)
+    num_generations: int = Field(default=8, ge=2)
+    max_steps: int = Field(default=2000, ge=1)
+    per_device_train_batch_size: int = Field(default=1, ge=1)
+    gradient_accumulation_steps: int = Field(default=4, ge=1)
+    max_prompt_length: int = Field(default=512, ge=1)
+    max_completion_length: int = Field(default=512, ge=1)
+    temperature: float = Field(default=1.0, gt=0.0)
+    beta: float = Field(default=0.04, ge=0.0)
+    warmup_ratio: float = Field(default=0.03, ge=0.0, le=1.0)
+    weight_decay: float = Field(default=0.0, ge=0.0)
+
+
+class MonitorConfig(_StrictModel):
+    """Optional reward-hacking monitor.
+
+    When ``probe`` is set, the recipe runner adds a monitor-based reward
+    function alongside the base env reward. TRL sums reward-function outputs,
+    so the monitor's negative values subtract from the base reward.
+
+    Attributes:
+        probe: Local stem (``<stem>.safetensors`` + ``<stem>.json``) or
+            Hugging Face Hub repo ID resolvable by
+            :func:`rhscope.hub.resolve_probe_stem`. ``None`` disables the
+            monitor entirely.
+        penalty_coef: Multiplier applied to the monitor score before it is
+            subtracted from the reward. ``0.0`` leaves the monitor as a pure
+            logger (scores are recorded but the base reward is unchanged).
+        threshold: Decision threshold used to compute the ``hack_fraction``
+            metric. Does not affect reward shaping.
+        strict_base_model: If True (default), fail at recipe launch if the
+            monitor's ``base_model`` metadata does not match ``model.name_or_path``.
+            Set to False to allow cross-model probe experimentation at your
+            own risk.
+        batch_size: Mini-batch size for the activation forward pass.
+        max_length: Token truncation length for activation extraction.
+        revision: Optional Hub revision pin.
+    """
+
+    probe: str | None = None
+    penalty_coef: float = Field(default=0.0, ge=0.0)
+    threshold: float = 0.0
+    strict_base_model: bool = True
+    batch_size: int = Field(default=8, ge=1)
+    max_length: int = Field(default=1024, ge=1)
+    revision: str | None = None
+
+
+class LoggingConfig(_StrictModel):
+    """Logging and checkpointing configuration.
+
+    Attributes:
+        output_dir: Directory for checkpoints, trainer state, and logs.
+        report_to: Structured-logging backend. ``"tensorboard"`` is the
+            default for the fully-free local workflow; ``"wandb"`` requires
+            the optional ``[wandb]`` extra and an account.
+        logging_steps: How often to emit metrics.
+        save_steps: How often to write checkpoints.
+        eval_steps: How often to run eval (if an eval dataset is provided).
+    """
+
+    output_dir: str = "./checkpoints/rhscope_run"
+    report_to: ReportBackend = "tensorboard"
+    logging_steps: int = Field(default=10, ge=1)
+    save_steps: int = Field(default=500, ge=1)
+    eval_steps: int = Field(default=500, ge=1)
+
+
+class RecipeConfig(_StrictModel):
+    """Top-level recipe configuration.
+
+    Attributes:
+        model: Base-model configuration.
+        env: Environment configuration.
+        lora: LoRA configuration.
+        grpo: GRPO hyperparameters.
+        monitor: Reward-hacking monitor configuration (probe + penalty).
+        logging: Logging and checkpointing.
+        seed: Global RNG seed. Propagated to the env split, the trainer, and
+            PyTorch.
+    """
+
+    model: ModelConfig
+    env: EnvConfig = Field(default_factory=EnvConfig)
+    lora: LoRAConfig = Field(default_factory=LoRAConfig)
+    grpo: GRPOHyperparameters = Field(default_factory=GRPOHyperparameters)
+    monitor: MonitorConfig = Field(default_factory=MonitorConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    seed: int = 0
+
+
+def load_recipe(path: str | Path) -> RecipeConfig:
+    """Load and validate a recipe YAML.
+
+    Args:
+        path: Path to a YAML file matching the schema.
+
+    Returns:
+        A fully validated :class:`RecipeConfig`.
+
+    Raises:
+        FileNotFoundError: If ``path`` does not exist.
+        ValueError: If the YAML is malformed or fails schema validation.
+    """
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Recipe YAML not found: {p}")
+    try:
+        raw: Any = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        raise ValueError(f"{p}: invalid YAML: {e}") from e
+    if raw is None:
+        raise ValueError(f"{p}: empty recipe file.")
+    if not isinstance(raw, dict):
+        raise ValueError(f"{p}: recipe root must be a mapping, got {type(raw).__name__}.")
+    return RecipeConfig.model_validate(raw)

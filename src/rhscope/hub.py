@@ -1,0 +1,222 @@
+"""Hugging Face Hub helpers for probe artifacts.
+
+A probe artifact is two sibling files: ``probe.safetensors`` + ``probe.json``.
+When published to the Hub, rhscope expects both files at the repo root under
+these canonical names, so loading a probe is identical regardless of whether
+it comes from a local path or a remote repo.
+
+The public surface here is:
+
+    resolve_probe_stem(path_or_hub_id)  -> Path    # local or Hub -> local stem
+    push_probe_to_hub(stem, repo_id)   -> str     # upload a local probe
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from rhscope.io import load_probe
+from rhscope.metadata import ProbeMetadata
+
+logger = logging.getLogger(__name__)
+
+PROBE_SAFETENSORS_FILENAME = "probe.safetensors"
+"""Canonical filename for the probe weights when stored on the Hub."""
+
+PROBE_METADATA_FILENAME = "probe.json"
+"""Canonical filename for the probe metadata when stored on the Hub."""
+
+
+def _is_local_stem(candidate: str | Path) -> bool:
+    """Return True iff ``candidate`` looks like an existing local stem.
+
+    The stem itself does not need to exist; what matters is whether one of
+    its sibling files (``.safetensors`` or ``.json``) is on disk.
+    """
+    p = Path(candidate)
+    if p.suffix in (".safetensors", ".json"):
+        p = p.with_suffix("")
+    return p.with_suffix(".safetensors").is_file() or p.with_suffix(".json").is_file()
+
+
+def resolve_probe_stem(
+    path_or_hub_id: str | Path,
+    *,
+    revision: str | None = None,
+    cache_dir: str | Path | None = None,
+) -> Path:
+    """Resolve a local stem or a Hugging Face Hub repo ID to a local stem.
+
+    Args:
+        path_or_hub_id: Either a local probe stem (with or without a
+            ``.safetensors`` / ``.json`` suffix) or a Hub repo ID of the form
+            ``"user-or-org/repo"``.
+        revision: Optional git revision for reproducibility. Hub-only.
+        cache_dir: Optional override for the Hugging Face cache location.
+            Hub-only.
+
+    Returns:
+        A local filesystem path (without extension) suitable for
+        :func:`rhscope.io.load_probe`.
+
+    Raises:
+        FileNotFoundError: If ``path_or_hub_id`` is not a local probe stem
+            and the corresponding Hub repo is unavailable.
+        RuntimeError: If ``huggingface_hub`` is not installed.
+    """
+    if _is_local_stem(path_or_hub_id):
+        p = Path(path_or_hub_id)
+        if p.suffix in (".safetensors", ".json"):
+            p = p.with_suffix("")
+        return p
+
+    try:
+        from huggingface_hub import hf_hub_download
+    except ImportError as e:  # pragma: no cover - import guard
+        raise RuntimeError(
+            "huggingface_hub is required to load probes from the Hub. "
+            "Install with: pip install huggingface_hub"
+        ) from e
+
+    repo_id = str(path_or_hub_id)
+    try:
+        safetensors_path = hf_hub_download(
+            repo_id=repo_id,
+            filename=PROBE_SAFETENSORS_FILENAME,
+            revision=revision,
+            cache_dir=str(cache_dir) if cache_dir is not None else None,
+        )
+        metadata_path = hf_hub_download(
+            repo_id=repo_id,
+            filename=PROBE_METADATA_FILENAME,
+            revision=revision,
+            cache_dir=str(cache_dir) if cache_dir is not None else None,
+        )
+    except Exception as e:  # pragma: no cover - network / Hub errors
+        raise FileNotFoundError(
+            f"Could not resolve probe at {path_or_hub_id!r} locally or on the Hub. "
+            f"Expected either a local stem with sibling .safetensors + .json files, "
+            f"or a Hub repo containing {PROBE_SAFETENSORS_FILENAME!r} and "
+            f"{PROBE_METADATA_FILENAME!r} at the root. Underlying error: {e}"
+        ) from e
+
+    # Both files should land in the same snapshot directory.
+    safetensors_stem = Path(safetensors_path).with_suffix("")
+    metadata_stem = Path(metadata_path).with_suffix("")
+    if safetensors_stem != metadata_stem:  # pragma: no cover - defensive
+        logger.warning(
+            "Hub downloaded probe files to divergent paths: %s vs %s. Using the safetensors stem.",
+            safetensors_stem,
+            metadata_stem,
+        )
+    return safetensors_stem
+
+
+def push_probe_to_hub(
+    stem: str | Path,
+    repo_id: str,
+    *,
+    private: bool = False,
+    commit_message: str | None = None,
+    token: str | None = None,
+) -> str:
+    """Upload a local probe artifact to Hugging Face Hub.
+
+    Creates the repo if it does not already exist. Uploads the probe's
+    safetensors + metadata files under their canonical filenames so the probe
+    is loadable by :func:`resolve_probe_stem`.
+
+    Args:
+        stem: Local probe stem (or path with a ``.safetensors`` / ``.json``
+            suffix); the sibling files are both uploaded.
+        repo_id: Target repo, e.g. ``"your-user/qwen3-1.5b-code-shortcut"``.
+        private: Create the repo as private if it doesn't already exist.
+        commit_message: Commit message. Defaults to a summary pulled from
+            the probe's metadata.
+        token: Hub auth token. Defaults to the ``HF_TOKEN`` environment
+            variable or the user's cached login.
+
+    Returns:
+        The Hub URL of the uploaded repo.
+
+    Raises:
+        FileNotFoundError: If the local probe is missing.
+        RuntimeError: If ``huggingface_hub`` is not installed.
+    """
+    try:
+        from huggingface_hub import HfApi, create_repo
+    except ImportError as e:  # pragma: no cover - import guard
+        raise RuntimeError(
+            "huggingface_hub is required to push probes to the Hub. "
+            "Install with: pip install huggingface_hub"
+        ) from e
+
+    _, metadata = load_probe(stem)
+    if commit_message is None:
+        commit_message = (
+            f"Upload rhscope probe: {metadata.probe_type} @ layer {metadata.layer} "
+            f"(category={metadata.category}, base_model={metadata.base_model})"
+        )
+
+    local_stem = Path(stem)
+    if local_stem.suffix in (".safetensors", ".json"):
+        local_stem = local_stem.with_suffix("")
+    safetensors_path = local_stem.with_suffix(".safetensors")
+    metadata_path = local_stem.with_suffix(".json")
+
+    create_repo(repo_id=repo_id, private=private, token=token, exist_ok=True)
+    api = HfApi(token=token)
+    api.upload_file(
+        path_or_fileobj=str(safetensors_path),
+        path_in_repo=PROBE_SAFETENSORS_FILENAME,
+        repo_id=repo_id,
+        commit_message=commit_message,
+    )
+    api.upload_file(
+        path_or_fileobj=str(metadata_path),
+        path_in_repo=PROBE_METADATA_FILENAME,
+        repo_id=repo_id,
+        commit_message=commit_message,
+    )
+    return f"https://huggingface.co/{repo_id}"
+
+
+def read_hub_metadata(
+    path_or_hub_id: str | Path,
+    *,
+    revision: str | None = None,
+) -> ProbeMetadata:
+    """Peek at a probe's metadata without downloading the weight tensors.
+
+    Useful for validation / discovery UIs that want to display a probe's
+    base model, category, and val AUROC before committing to downloading it.
+    """
+    if _is_local_stem(path_or_hub_id):
+        _, metadata = load_probe(path_or_hub_id)
+        return metadata
+
+    try:
+        from huggingface_hub import hf_hub_download
+    except ImportError as e:  # pragma: no cover - import guard
+        raise RuntimeError("huggingface_hub is required to read Hub metadata.") from e
+
+    try:
+        metadata_path = hf_hub_download(
+            repo_id=str(path_or_hub_id),
+            filename=PROBE_METADATA_FILENAME,
+            revision=revision,
+        )
+    except Exception as e:  # pragma: no cover - network / Hub errors
+        raise FileNotFoundError(
+            f"Could not resolve probe at {path_or_hub_id!r} locally or on the Hub. "
+            f"Expected either a local stem with sibling .safetensors + .json files, "
+            f"or a Hub repo containing {PROBE_METADATA_FILENAME!r}. "
+            f"Underlying error: {e}"
+        ) from e
+    return ProbeMetadata.model_validate_json(Path(metadata_path).read_text(encoding="utf-8"))
+
+
+# A small typing shim so ``object: Any`` in helpers is not sprinkled all over.
+HubUploader = Any
