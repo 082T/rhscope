@@ -91,9 +91,4 @@ limitations
 :caption: Examples
 
 examples/index
-examples/quickstart
-examples/benchmark
-examples/composite
-examples/dpo_filter
-examples/trl_reward
 ```
