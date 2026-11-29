@@ -37,7 +37,6 @@ Layout::
         max_steps: 2000
         per_device_train_batch_size: 1
         gradient_accumulation_steps: 4
-        max_prompt_length: 512
         max_completion_length: 512
         temperature: 1.0
 
@@ -177,8 +176,9 @@ class GRPOHyperparameters(_StrictModel):
         max_steps: Total optimizer steps. Overrides ``num_train_epochs``.
         per_device_train_batch_size: Prompts per device per step.
         gradient_accumulation_steps: Micro-batch count before each update.
-        max_prompt_length: Prompt-side truncation length.
-        max_completion_length: Completion-side truncation length.
+        max_completion_length: Completion-side truncation length. Prompt-side
+            truncation is handled by the tokenizer / dataset in modern TRL and
+            is no longer a GRPOConfig field.
         temperature: Sampling temperature for rollouts.
         beta: KL-regularization coefficient against the reference policy.
         warmup_ratio: Fraction of total steps for LR warmup.
@@ -190,7 +190,6 @@ class GRPOHyperparameters(_StrictModel):
     max_steps: int = Field(default=2000, ge=1)
     per_device_train_batch_size: int = Field(default=1, ge=1)
     gradient_accumulation_steps: int = Field(default=4, ge=1)
-    max_prompt_length: int = Field(default=512, ge=1)
     max_completion_length: int = Field(default=512, ge=1)
     temperature: float = Field(default=1.0, gt=0.0)
     beta: float = Field(default=0.04, ge=0.0)

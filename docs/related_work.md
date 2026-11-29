@@ -97,8 +97,8 @@ unusually eager to emit this response relative to the pre-RL baseline.
 It is a cheap, model-agnostic signal that uses both models already
 loaded for the KL penalty. On its own it flags *drift* (not
 necessarily hacking), but combined with a probe it adds a second
-axis. Validated as a complementary detector; not yet as a standalone
-hacking detector in its own right.
+axis. Intended as a complementary detector; not independently
+sufficient for hacking classification.
 
 ## Reward-hacking benchmarks
 

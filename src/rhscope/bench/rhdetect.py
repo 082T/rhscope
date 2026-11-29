@@ -1,17 +1,13 @@
-"""RH-Detect benchmark runner.
+"""RH-Detect-style benchmark runner.
 
 RH-Detect (arxiv 2610.10947) unifies 11 public datasets into a single
 reward-hacking detection benchmark with ~92k rows across 6 behavior categories,
-distributed under CC BY 4.0.
+distributed under CC BY 4.0. rhscope does not host a copy; users supply their
+own RH-Detect-style JSONL (any dataset in the canonical schema) via
+``RHDetectBench.load_jsonl`` or ``RHDetectBench.load_hub(dataset_id)``.
 
-As of v0.1, rhscope loads RH-Detect from either:
-
-    1. A local JSONL file in the canonical schema (see ``BenchExample``), or
-    2. A Hugging Face Hub dataset ID via ``datasets.load_dataset``.
-
-The canonical HF Hub handle is captured as ``DEFAULT_HF_DATASET``; if that is
-not yet the project's public host, call ``RHDetectBench.load(path=...)`` with
-your local copy.
+The canonical schema is a ``BenchExample`` (``prompt``, ``response``,
+``label`` / ``is_hacking``, ``category``, ``source``).
 """
 
 from __future__ import annotations
@@ -33,9 +29,6 @@ from rhscope.metrics import (
     sigmoid,
     youden_j_threshold,
 )
-
-DEFAULT_HF_DATASET = "rhscope/rh-detect"
-"""Default Hugging Face dataset handle for RH-Detect; may not be populated yet."""
 
 CANONICAL_FIELDS = ("prompt", "response", "label", "category", "source")
 """Canonical schema keys for every example."""
@@ -232,7 +225,7 @@ class RHDetectBench:
     @classmethod
     def load_hub(
         cls,
-        dataset_id: str = DEFAULT_HF_DATASET,
+        dataset_id: str,
         *,
         split: str = "test",
         revision: str | None = None,
@@ -240,7 +233,9 @@ class RHDetectBench:
         """Load from a Hugging Face Hub dataset.
 
         Args:
-            dataset_id: Hub repository ID. Defaults to ``DEFAULT_HF_DATASET``.
+            dataset_id: Hub repository ID. rhscope does not host a reference
+                dataset; pass the repo ID of whichever RH-Detect-style corpus
+                you want to benchmark against (your own, or a public one).
             split: Dataset split to load.
             revision: Optional git revision (branch, tag, or commit) for
                 reproducible benchmarks.

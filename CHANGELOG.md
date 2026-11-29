@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-11-29
+
+Bug-fix + documentation release. The recipe path in 0.1.0 crashed against
+the TRL version a fresh `pip install` pulled; this release restores it and
+takes a documentation pass for a more honest beta posture.
+
+### Fixed
+
+- `rhscope.recipes.grpo._build_grpo_config` no longer passes
+  `max_prompt_length` to `trl.GRPOConfig` (dropped upstream), and
+  converts the config's `warmup_ratio` to `warmup_steps` before forwarding
+  (transformers moved to steps-only). `rhscope run-recipe` and
+  `rhscope.recipes.grpo.run_grpo_recipe` work against TRL >= 0.19 again.
+- `HackExample.from_dict` accepts `label` / `hack` as aliases for
+  `is_hacking`, matching `BenchExample`. The same JSONL now feeds both
+  probe training and benchmark evaluation without transformation.
+
+### Added
+
+- `scripts/generate_training_data.py`: reproducible pipeline that emits
+  a balanced `(prompt, response, is_hacking)` JSONL from MBPP using
+  `CodeShortcutEnv`'s weak/strong oracle. ~7 minutes on CPU per 1000
+  tasks.
+- `TestBuildGRPOConfig::test_builds_against_installed_trl`: drift-guard
+  unit test that CI runs with the `--extra trl` extras, so the next
+  `GRPOConfig` kwarg rename fails CI instead of silently shipping.
+- Three unit tests on `HackExample.from_dict` for the new label aliases.
+- `testing/` workspace: `setup.ps1` + four numbered scripts that mirror
+  the first-time user experience against the published PyPI build.
+
+### Changed
+
+- CI test job now installs `--extra trl` so the TRL integration surface
+  is actually exercised, not just imported.
+- `docs/probes/catalog.md` rewritten as an operator's guide to training
+  probe grids. The previous version listed hardcoded repo IDs for probes
+  rhscope does not ship; the library is scaffolding for users to train
+  and (optionally) publish their own.
+- `docs/benchmark.md` rewritten: methodology + baselines reference, no
+  placeholder leaderboard. Users run their own benchmark.
+- `docs/quickstart.md` reordered so training comes before scoring,
+  removing the `HackMonitor.from_pretrained("rhscope/...")` example that
+  resolved to a 404.
+- `docs/limitations.md` dropped the pre-alpha framing and the "v0.2
+  roadmap" section.
+- Stale "v0.2" references removed from `research/evasion.py`,
+  `model_card.py`, and `recipes/grpo.py`.
+
+### Removed
+
+- `rhscope.bench.rhdetect.DEFAULT_HF_DATASET` constant. `load_hub()`
+  now requires an explicit `dataset_id`; rhscope does not host a
+  reference dataset.
+
 ## [0.1.0] - 2026-11-29
 
 Initial release. rhscope is scoped to **activation probes for reward
@@ -214,10 +268,11 @@ ensembling can bring their own callable via `CallableDetector`.
 - `docs/related_work.md`: positioning against activation-probe
   literature and monitor-evasion research, with an explicit scope
   statement.
-- `docs/limitations.md`: v0.1 non-goals, failure modes, sandbox
-  caveats, v0.2 roadmap.
-- `docs/probes/catalog.md` + `docs/benchmark.md`: probe catalog and
-  benchmark methodology.
+- `docs/limitations.md`: non-goals, known failure modes, sandbox
+  caveats.
+- `docs/probes/catalog.md`: operator's guide to training probe grids.
+- `docs/benchmark.md`: benchmark methodology, metric definitions,
+  baselines.
 - Sphinx + Furo documentation site under `docs/` with auto-generated
   API reference from the package docstrings.
 - `CONTRIBUTING.md`, `SECURITY.md`, GitHub issue / PR templates under

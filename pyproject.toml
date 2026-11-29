@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rhscope"
-version = "0.1.0"
+version = "0.1.1"
 description = "Activation probes for reward hacking in LLM RL post-training."
 readme = "README.md"
 requires-python = ">=3.10"

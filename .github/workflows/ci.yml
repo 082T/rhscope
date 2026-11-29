@@ -57,7 +57,7 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install project with dev + test extras
-        run: uv sync --extra dev --extra bench --extra tensorboard
+        run: uv sync --extra dev --extra bench --extra tensorboard --extra trl
 
       - name: Cache Hugging Face Hub
         uses: actions/cache@v4

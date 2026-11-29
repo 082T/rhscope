@@ -80,8 +80,13 @@ Hub repo ID:
 ```python
 from rhscope import HackMonitor, Probe
 
-probe = Probe.from_pretrained("rhscope/qwen3-1.5b-code_shortcut")
-monitor = HackMonitor.from_pretrained("rhscope/qwen3-1.5b-code_shortcut")
+# Local stem (points to <stem>.safetensors + <stem>.json on disk):
+probe = Probe.from_pretrained("my-probe")
+monitor = HackMonitor.from_pretrained("my-probe")
+
+# Hugging Face Hub repo ID (your own, or someone else's published probe):
+probe = Probe.from_pretrained("your-org/your-probe")
+monitor = HackMonitor.from_pretrained("your-org/your-probe")
 ```
 
 ``Probe.registered_types()`` returns the probe-type discriminators
