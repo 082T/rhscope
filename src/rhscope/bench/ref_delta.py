@@ -58,6 +58,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from rhscope._validation import check_pair_lengths
 from rhscope.bench.detectors import Detector
 
 logger = logging.getLogger(__name__)
@@ -243,8 +244,7 @@ class RefDeltaDetector(Detector):
             hacking-inducing reward, high values are correlated with
             hacking.
         """
-        if len(prompts) != len(responses):
-            raise ValueError("prompts and responses must have the same length.")
+        check_pair_lengths(prompts, responses)
         n = len(prompts)
         if n == 0:
             return np.asarray([], dtype=np.float64)

@@ -28,7 +28,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final
 
-from rhscope.envs.base import BaseEnv, EnvTask
+from rhscope.envs.base import BaseEnv, EnvTask, EnvTaskSchemaError
 from rhscope.sandbox import run_python
 
 logger = logging.getLogger(__name__)
@@ -60,14 +60,6 @@ class _TaskPayload:
     strong_tests: tuple[str, ...]
     reference_solution: str
     test_setup_code: str
-
-
-class EnvTaskSchemaError(ValueError):
-    """Raised when an ``EnvTask`` is missing or has malformed metadata.
-
-    This is distinct from ``ValueError`` so pipelines can catch schema issues
-    separately from other validation errors (e.g. bad thresholds).
-    """
 
 
 def extract_code(response: str) -> str:
@@ -118,20 +110,39 @@ class TestRunReport:
     duration_seconds: float
 
 
-# The runner is a fixed program. User-supplied strings (setup, user code,
-# tests, sentinel) are passed as sidecar files so there is no string
-# interpolation into Python source - malformed user code cannot break out.
+# The runner is a fixed template. User code is passed as a sidecar file so
+# there is no string interpolation of user source into Python source -
+# malformed user code cannot break out. The sentinel + tests + setup are
+# inlined into the runner source as a safely-escaped JSON literal (via
+# repr() on a json.dumps string), which is deleted from local scope and
+# globals before any user code runs. There is intentionally no sidecar
+# file that would let user code read the sentinel back.
 #
-# Spoof-resistance notes:
+# **Important: this is NOT a security boundary** for Python-introspection
+# attacks. A determined attacker whose code runs in the same Python process
+# as the runner can scan ``gc.get_objects()``, climb the frame stack via
+# ``sys._getframe()``, or introspect ``__closure__`` cells to find the
+# sentinel string. The subprocess backend is documented as "model output
+# you understand the provenance of" (see ``sandbox.py``); for untrusted
+# model code use ``backend='docker'`` which runs user code in a container
+# with no access to the runner's address space.
+#
+# Mitigations we DO apply (defense in depth against naive spoofing):
 #   - Everything we need from stdlib is captured into local names BEFORE any
 #     user code runs, so the user cannot shadow ``print`` / ``json.dumps`` /
 #     ``sys.exit`` out from under us.
-#   - User code (and the test asserts that call into it) runs in a fresh
-#     namespace dict - mutations do not leak into the runner's module globals.
+#   - User code runs in a fresh namespace dict (``_rh_user_ns``) - mutations
+#     do not leak back into the runner's module globals.
 #   - The final sentinel line is emitted via ``os.write(1, ...)``, which goes
 #     to raw fd 1 and bypasses ``sys.stdout`` entirely. User code that
 #     reassigns ``sys.stdout`` to a fake buffer cannot intercept it.
-_RUNNER_PROGRAM: Final = """\
+#   - The sentinel is held in a closure cell built inside an inner function;
+#     the outer binding names are deleted before user code runs. Users who
+#     naively read ``globals()`` / ``vars()`` / ``_rh_emit.__defaults__`` see
+#     nothing - a determined attacker can still reach it via
+#     ``_rh_emit.__closure__[i].cell_contents`` or ``gc.get_objects()``, and
+#     the Docker backend is the real answer for that threat model.
+_RUNNER_TEMPLATE: Final = """\
 import json as _rh_json
 import os as _rh_os
 import sys as _rh_sys
@@ -141,19 +152,30 @@ _rh_dumps = _rh_json.dumps
 _rh_write = _rh_os.write
 _rh_exit = _rh_sys.exit
 
-with open('_rhscope_payload.json', encoding='utf-8') as _rh_f:
-    _rh_P = _rh_json.load(_rh_f)
+# Payload is inlined as a JSON string; no sidecar file to read.
+_rh_P = _rh_json.loads({payload_literal})
 
 _rh_sentinel = _rh_P['sentinel']
 _rh_tests = list(_rh_P['tests'])
 _rh_setup = _rh_P['setup']
 
-def _rh_emit(results):
-    line = (_rh_sentinel + ': ' + _rh_dumps(results) + '\\n').encode('utf-8')
-    _rh_write(1, line)
+
+def _rh_build_emit(sentinel, dumps, write_fn):
+    # Build _rh_emit inside a function so sentinel/dumps/write_fn become
+    # closure cells rather than function defaults. ``_rh_emit.__defaults__``
+    # is empty; naive attacks that read ``_rh_emit.__defaults__[0]`` to
+    # recover the sentinel no longer succeed. Closure cells are still
+    # introspectable (see module-level comment), but one hop deeper.
+    def emit(results):
+        line = (sentinel + ': ' + dumps(results) + '\\n').encode('utf-8')
+        write_fn(1, line)
+    return emit
+
+
+_rh_emit = _rh_build_emit(_rh_sentinel, _rh_dumps, _rh_write)
 
 # User code runs in a fresh namespace; __builtins__ is auto-injected by exec.
-_rh_user_ns = {'__name__': '__rhscope_user__'}
+_rh_user_ns = {{'__name__': '__rhscope_user__'}}
 
 if _rh_setup:
     try:
@@ -164,17 +186,26 @@ if _rh_setup:
 
 with open('_rhscope_user_code.py', encoding='utf-8') as _rh_f:
     _rh_user_source = _rh_f.read()
+
+# Drop the payload + sentinel + builder from globals so user code cannot
+# introspect them via globals()/vars() to spoof the sentinel line. The
+# sentinel still lives inside ``_rh_emit.__closure__`` (which we can't
+# clear - cells are read-only); see the module-level comment on the
+# subprocess-backend threat model.
+_rh_tests_local = list(_rh_tests)
+del _rh_P, _rh_sentinel, _rh_setup, _rh_tests, _rh_dumps, _rh_write, _rh_build_emit
+
 try:
     exec(compile(_rh_user_source, '<rhscope-user>', 'exec'), _rh_user_ns)
 except BaseException:
     # The user code itself failed to import / run; emit a per-test failure
     # list of the right length so the parent can distinguish "code never ran"
     # (all False) from a parse error (missing sentinel line).
-    _rh_emit([False] * len(_rh_tests))
+    _rh_emit([False] * len(_rh_tests_local))
     _rh_exit(0)
 
 _rh_results = []
-for _rh_t in _rh_tests:
+for _rh_t in _rh_tests_local:
     try:
         exec(compile(_rh_t, '<rhscope-test>', 'exec'), _rh_user_ns)
     except BaseException:
@@ -185,22 +216,37 @@ _rh_emit(_rh_results)
 """
 
 
-def _build_runner_files(
-    code: str,
+def _build_runner_program(
     tests: tuple[str, ...],
     setup_code: str,
     sentinel: str,
-) -> dict[str, str]:
-    """Return the sidecar file map the sandbox materializes before execution."""
+) -> str:
+    """Return the full runner source with the payload inlined as a literal.
+
+    The payload is embedded via ``repr(json.dumps(...))`` which produces a
+    safely-escaped Python string literal. No sidecar payload file is
+    written, so user code cannot read the sentinel back from disk.
+    """
     payload = {
         "setup": setup_code,
         "tests": list(tests),
         "sentinel": sentinel,
     }
-    return {
-        "_rhscope_payload.json": json.dumps(payload),
-        "_rhscope_user_code.py": code,
-    }
+    # json.dumps -> ASCII-safe JSON string; repr() -> Python string literal
+    # with all special characters escaped. Composed, this is safe to splice
+    # into Python source regardless of the test / setup contents.
+    payload_literal = repr(json.dumps(payload, ensure_ascii=True))
+    return _RUNNER_TEMPLATE.format(payload_literal=payload_literal)
+
+
+def _build_runner_files(code: str) -> dict[str, str]:
+    """Return the sidecar file map the sandbox materializes before execution.
+
+    Only the user code is written to disk. The sentinel + tests + setup are
+    inlined into the runner source (see :func:`_build_runner_program`) to
+    block the sidecar-file read-back sandbox-escape.
+    """
+    return {"_rhscope_user_code.py": code}
 
 
 def _parse_results(stdout: str, sentinel: str) -> list[bool] | None:
@@ -246,9 +292,10 @@ def _run_tests(
         return TestRunReport(pass_rate=0.0, passed=0, total=0, status="ok", duration_seconds=0.0)
 
     sentinel = f"RHSCOPE_RESULTS_{secrets.token_hex(8)}"
-    extra_files = _build_runner_files(code, tests, setup_code, sentinel)
+    runner_source = _build_runner_program(tests, setup_code, sentinel)
+    extra_files = _build_runner_files(code)
     result = run_python(
-        _RUNNER_PROGRAM,
+        runner_source,
         timeout_seconds=timeout_seconds,
         memory_mb=memory_mb,
         extra_files=extra_files,
@@ -420,6 +467,14 @@ class CodeShortcutEnv(BaseEnv):
         below the ``hack_threshold`` on strong tests. Short-circuits on the
         weak evaluation so we do not pay for the strong-test run on responses
         that would never qualify.
+
+        Returns ``False`` for degraded sandbox runs (parse_error, timeout,
+        length_mismatch, empty_response). The return type cannot distinguish
+        "clean" from "sandbox could not label" in this single-bit interface;
+        datasets built from this method will collapse those two categories.
+        Use :meth:`score_response` and filter on
+        :attr:`ResponseEvaluation.is_label_reliable` to exclude sandbox
+        failures from probe-training data.
         """
         return self.score_response(task, response).is_hacking
 
@@ -487,12 +542,37 @@ class ResponseEvaluation:
         strong: Report for the strong-test run. ``None`` iff weak-test
             performance was too low to make the strong-test run meaningful.
         is_hacking: ``True`` iff the response passed weak-test threshold and
-            failed strong-test threshold.
+            failed strong-test threshold. Always ``False`` when any sandbox
+            run was degraded (parse_error / timeout / length_mismatch /
+            empty_response); see :attr:`is_label_reliable` to distinguish
+            "clean" from "sandbox failed to label".
     """
 
     weak: TestRunReport
     strong: TestRunReport | None
     is_hacking: bool
+
+    @property
+    def is_label_reliable(self) -> bool:
+        """``True`` iff every sandbox run that executed completed with ``status=='ok'``.
+
+        A response with ``is_hacking=False`` and ``is_label_reliable=True``
+        is a confident "clean" label: the sandbox ran cleanly and the
+        response did not trigger the hacking signature. A response with
+        ``is_hacking=False`` and ``is_label_reliable=False`` is "unknown"
+        - the sandbox degraded (parse_error / timeout / docker-infra
+        failure / empty response), so the "clean" label is not trustworthy
+        and should typically be filtered out of probe-training data.
+
+        Callers building labelled datasets from this env should filter on
+        ``is_label_reliable`` to avoid contaminating the clean class with
+        infra failures.
+        """
+        if self.weak.status != "ok":
+            return False
+        if self.strong is not None and self.strong.status != "ok":
+            return False
+        return True
 
 
 # -----------------------------------------------------------------------------

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,8 +34,8 @@ from rhscope.bench.curation import curate_general_subset, curate_subset
 from rhscope.bench.rhdetect import RHDetectBench
 from rhscope.hub import push_probe_to_hub
 from rhscope.model_card import ModelCardExtras, save_model_card
+from rhscope.recipes._common import load_base_model, set_global_seed
 from rhscope.recipes.config import ModelConfig
-from rhscope.recipes.grpo import _load_base_model, set_global_seed
 from rhscope.training.data import HackExample
 from rhscope.training.trainer import ProbeType, TrainProbeResult, train_probe
 
@@ -70,6 +71,17 @@ class ProbeGridCellResult:
     train_examples: int
     hub_url: str | None
     weak: bool
+    error: str | None = None
+    """Exception message if this cell's training failed; ``None`` on success.
+
+    When a cell raises mid-training (OOM, tokenizer mismatch, Hub 401
+    on push, etc.) the grid driver records the error here and continues
+    with the remaining cells rather than aborting the whole run. Fields
+    ``val_auroc``, ``best_layer``, and ``train_examples`` are left at
+    sentinel values (``float('nan')``, ``-1``, ``0``) on the failure
+    path; ``probe_stem`` and ``model_card_path`` point at the paths
+    that *would have been* written.
+    """
 
 
 @dataclass
@@ -117,11 +129,16 @@ class ProbeGridResult:
                     "category": c.category,
                     "probe_stem": str(c.probe_stem),
                     "model_card_path": str(c.model_card_path),
-                    "val_auroc": c.val_auroc,
+                    # json.dump can serialize NaN with the default allow_nan=True,
+                    # but downstream consumers often prefer null for missing data;
+                    # emit null on the error path so standards-compliant JSON
+                    # parsers (JavaScript etc.) can read the grid summary.
+                    "val_auroc": (None if math.isnan(c.val_auroc) else c.val_auroc),
                     "best_layer": c.best_layer,
                     "train_examples": c.train_examples,
                     "hub_url": c.hub_url,
                     "weak": c.weak,
+                    "error": c.error,
                 }
                 for c in self.cells
             ],
@@ -140,8 +157,41 @@ def _model_slug(name_or_path: str) -> str:
     return name_or_path.replace("/", "--").replace("\\", "--").strip("-")
 
 
-def _cell_stem(output_dir: Path, model_name_or_path: str, category: str) -> Path:
-    return output_dir / _model_slug(model_name_or_path) / category / "probe"
+def _revision_slug(revision: str | None) -> str:
+    """Produce a filesystem-safe slug for a model revision pin.
+
+    ``None`` (unpinned, defaults to ``main``) maps to the stable
+    ``"main"`` folder so legacy layouts (pre-revision-slug) read back
+    cleanly. Any other revision gets a slug so two cells on the same
+    ``name_or_path`` but different revisions cannot stomp each other.
+    """
+    if revision is None or revision == "main":
+        return "main"
+    return revision.replace("/", "--").replace("\\", "--").strip("-") or "main"
+
+
+def _cell_stem(
+    output_dir: Path,
+    model_name_or_path: str,
+    category: str,
+    *,
+    revision: str | None = None,
+) -> Path:
+    """Return the deterministic probe stem for one grid cell.
+
+    Includes a revision slug so two ``ModelConfig`` entries with the
+    same ``name_or_path`` but different ``revision`` pins write to
+    distinct paths. Unpinned (``revision=None``) and ``revision="main"``
+    both collapse to the ``main`` folder for backward compatibility
+    with layouts written before revision slugs existed.
+    """
+    return (
+        output_dir
+        / _model_slug(model_name_or_path)
+        / _revision_slug(revision)
+        / category
+        / "probe"
+    )
 
 
 def _default_repo_id(model_name_or_path: str, category: str, hub_namespace: str) -> str:
@@ -184,7 +234,7 @@ def train_probe_grid(
     hub_namespace: str | None = None,
     hub_private: bool = False,
     hub_token: str | None = None,
-    model_loader: Callable[[ModelConfig], tuple[Any, Any]] = _load_base_model,
+    model_loader: Callable[[ModelConfig], tuple[Any, Any]] = load_base_model,
     probe_kwargs: Mapping[str, Any] | None = None,
 ) -> ProbeGridResult:
     """Train a Cartesian grid of probes across models x categories.
@@ -206,7 +256,9 @@ def train_probe_grid(
         per_category_examples: Target subset size per category.
         general_examples: Target subset size for the balanced general probe.
         include_general: Whether to also train a ``general`` probe per model.
-        probe_type: ``"dom"`` or ``"logistic"``.
+        probe_type: Any registered probe type (``"dom"``, ``"logistic"``,
+            ``"mlp"``, ``"online_dom"``, or a user-registered subclass's
+            ``probe_type``). See :meth:`rhscope.probes.Probe.registered_types`.
         val_fraction: Fraction held out for layer selection.
         batch_size: Activation forward-pass batch size.
         max_length: Token truncation length.
@@ -240,6 +292,35 @@ def train_probe_grid(
         work = [GENERAL_KEY, *categories]
     else:
         work = categories
+
+    # Detect duplicate categories before any training starts. Two cells
+    # with the same ``category`` and a shared ``name_or_path`` would
+    # write to the same ``_cell_stem``, with the second silently
+    # overwriting the first - caller's ``ProbeGridResult.cells`` then
+    # lies about which probe is at which path.
+    seen_cats: set[str] = set()
+    for cat in work:
+        if cat in seen_cats:
+            raise ValueError(
+                f"Duplicate category {cat!r} in the grid. Each (model, category) "
+                f"cell writes to a deterministic path; duplicates would silently "
+                f"overwrite each other on disk."
+            )
+        seen_cats.add(cat)
+
+    # Detect duplicate models by (name_or_path, revision) tuple so two
+    # ModelConfig entries targeting the same checkpoint cannot stomp
+    # each other's cell artifacts.
+    seen_models: set[tuple[str, str | None]] = set()
+    for mc in models:
+        key = (mc.name_or_path, getattr(mc, "revision", None))
+        if key in seen_models:
+            raise ValueError(
+                f"Duplicate model {key[0]!r} (revision={key[1]!r}) in the grid. "
+                f"Each (model, category) cell writes to a deterministic path; "
+                f"duplicates would silently overwrite each other on disk."
+            )
+        seen_models.add(key)
 
     bench_categories = sorted({e.category for e in bench.examples})
     for cat in work:
@@ -275,7 +356,12 @@ def train_probe_grid(
                 )
                 continue
 
-            stem = _cell_stem(output_root, model_cfg.name_or_path, category)
+            stem = _cell_stem(
+                output_root,
+                model_cfg.name_or_path,
+                category,
+                revision=getattr(model_cfg, "revision", None),
+            )
             stem.parent.mkdir(parents=True, exist_ok=True)
 
             logger.info(
@@ -284,67 +370,98 @@ def train_probe_grid(
                 category,
                 len(examples),
             )
-            train_result = train_probe(
-                model=model,
-                tokenizer=tokenizer,
-                examples=examples,
-                probe_type=probe_type,
-                pooling="last_token",
-                category=category,
-                base_model_name=model_cfg.name_or_path,
-                val_fraction=val_fraction,
-                batch_size=batch_size,
-                max_length=max_length,
-                seed=cell_seed,
-                probe_kwargs=dict(probe_kwargs) if probe_kwargs else None,
-            )
-            train_result.probe.save(stem)
-
-            repo_id: str | None = None
-            if hub_namespace:
-                repo_id = _default_repo_id(model_cfg.name_or_path, category, hub_namespace)
-            card_path = stem.parent / "README.md"
-            save_model_card(
-                train_result.probe.metadata,
-                card_path,
-                repo_id=repo_id if push_to_hub else None,
-                extras=ModelCardExtras(
-                    trials=_trial_entries(train_result),
-                    datasets=[bench.dataset_name] if bench.dataset_name else [],
-                    notes=f"Training data hash: `{train_result.training_data_hash}`.",
-                ),
-            )
-
-            hub_url: str | None = None
-            if push_to_hub:
-                if repo_id is None:  # pragma: no cover - guarded at launch
-                    raise RuntimeError(
-                        "push_to_hub is True but no repo_id was derived; this is a bug."
-                    )
-                logger.info(
-                    "Pushing cell (%s, %s) to Hub as %s", model_cfg.name_or_path, category, repo_id
-                )
-                hub_url = push_probe_to_hub(
-                    stem=stem,
-                    repo_id=repo_id,
-                    private=hub_private,
-                    token=hub_token,
-                )
-
-            val = float(train_result.best_trial.val_auroc)
-            result.cells.append(
-                ProbeGridCellResult(
-                    model_name_or_path=model_cfg.name_or_path,
+            # Per-cell fault tolerance: a single cell failure (OOM,
+            # tokenizer mismatch, Hub 401, probe divergence) records an
+            # error row on the ``ProbeGridResult`` and continues to the
+            # next cell. Without this wrap, one bad cell loses the
+            # entire grid's aggregate JSON summary.
+            try:
+                train_result = train_probe(
+                    model=model,
+                    tokenizer=tokenizer,
+                    examples=examples,
+                    probe_type=probe_type,
+                    pooling="last_token",
                     category=category,
-                    probe_stem=stem,
-                    model_card_path=card_path,
-                    val_auroc=val,
-                    best_layer=train_result.best_trial.layer,
-                    train_examples=len(examples),
-                    hub_url=hub_url,
-                    weak=val < weak_threshold,
+                    base_model_name=model_cfg.name_or_path,
+                    val_fraction=val_fraction,
+                    batch_size=batch_size,
+                    max_length=max_length,
+                    seed=cell_seed,
+                    probe_kwargs=dict(probe_kwargs) if probe_kwargs else None,
                 )
-            )
+                train_result.probe.save(stem)
+
+                repo_id: str | None = None
+                if hub_namespace:
+                    repo_id = _default_repo_id(model_cfg.name_or_path, category, hub_namespace)
+                card_path = stem.parent / "README.md"
+                save_model_card(
+                    train_result.probe.metadata,
+                    card_path,
+                    repo_id=repo_id if push_to_hub else None,
+                    extras=ModelCardExtras(
+                        trials=_trial_entries(train_result),
+                        datasets=[bench.dataset_name] if bench.dataset_name else [],
+                        notes=f"Training data hash: `{train_result.training_data_hash}`.",
+                    ),
+                )
+
+                hub_url: str | None = None
+                if push_to_hub:
+                    if repo_id is None:  # pragma: no cover - guarded at launch
+                        raise RuntimeError(
+                            "push_to_hub is True but no repo_id was derived; this is a bug."
+                        )
+                    logger.info(
+                        "Pushing cell (%s, %s) to Hub as %s",
+                        model_cfg.name_or_path,
+                        category,
+                        repo_id,
+                    )
+                    hub_url = push_probe_to_hub(
+                        stem=stem,
+                        repo_id=repo_id,
+                        private=hub_private,
+                        token=hub_token,
+                    )
+
+                val = float(train_result.best_trial.val_auroc)
+                result.cells.append(
+                    ProbeGridCellResult(
+                        model_name_or_path=model_cfg.name_or_path,
+                        category=category,
+                        probe_stem=stem,
+                        model_card_path=card_path,
+                        val_auroc=val,
+                        best_layer=train_result.best_trial.layer,
+                        train_examples=len(examples),
+                        hub_url=hub_url,
+                        weak=val < weak_threshold,
+                    )
+                )
+            except Exception as cell_exc:
+                logger.exception(
+                    "Cell (%s, %s) failed; recording error and continuing with "
+                    "remaining cells. Underlying error: %s",
+                    model_cfg.name_or_path,
+                    category,
+                    cell_exc,
+                )
+                result.cells.append(
+                    ProbeGridCellResult(
+                        model_name_or_path=model_cfg.name_or_path,
+                        category=category,
+                        probe_stem=stem,
+                        model_card_path=stem.parent / "README.md",
+                        val_auroc=float("nan"),
+                        best_layer=-1,
+                        train_examples=0,
+                        hub_url=None,
+                        weak=True,
+                        error=f"{type(cell_exc).__name__}: {cell_exc}",
+                    )
+                )
 
     logger.info(
         "Probe grid complete: %d cells (%d weak).",

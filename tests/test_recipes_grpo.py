@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from rhscope.envs.code_shortcut import CodeShortcutEnv, build_task
+from rhscope.recipes._common import resolve_dtype, set_global_seed
 from rhscope.recipes.config import (
     EnvConfig,
     GRPOHyperparameters,
@@ -25,9 +26,8 @@ from rhscope.recipes.config import (
 from rhscope.recipes.grpo import (
     _build_grpo_config,
     _make_reward_func,
-    _resolve_dtype,
+    _steps_per_generation_for,
     build_env,
-    set_global_seed,
 )
 
 
@@ -41,7 +41,7 @@ class TestResolveDtype:
         ],
     )
     def test_known(self, name: str, expected: torch.dtype) -> None:
-        assert _resolve_dtype(name) is expected
+        assert resolve_dtype(name) is expected
 
 
 class TestSetGlobalSeed:
@@ -89,6 +89,53 @@ class TestBuildGRPOConfig:
         assert grpo_cfg.max_completion_length == 32
 
 
+class TestStepsPerGenerationFor:
+    """Guard the divisibility helper against regressions.
+
+    TRL requires ``generation_batch_size = effective_batch *
+    steps_per_generation`` to be divisible by ``num_generations``. The
+    helper returns ``num_generations // gcd(effective_batch,
+    num_generations)`` so this invariant holds for *every* input.
+    """
+
+    @pytest.mark.parametrize(
+        "effective_batch,num_generations,expected",
+        [
+            # Healthy production configs: no adjustment needed.
+            (8, 2, 1),
+            (16, 4, 1),
+            (4, 1, 1),
+            (4, 2, 1),
+            (8, 4, 1),
+            # Small-local configs that previously failed TRL validation.
+            (1, 2, 2),
+            (1, 4, 4),
+            (2, 3, 3),  # gcd(2,3)=1 -> spg=3; product=6, 6%3==0
+            (3, 2, 2),  # gcd(3,2)=1 -> spg=2; product=6, 6%2==0
+            (4, 6, 3),  # gcd(4,6)=2 -> spg=3; product=12, 12%6==0
+            (2, 5, 5),  # gcd(2,5)=1 -> spg=5; product=10, 10%5==0
+            (3, 4, 4),  # gcd(3,4)=1 -> spg=4; product=12, 12%4==0
+            (6, 4, 2),  # gcd(6,4)=2 -> spg=2; product=12, 12%4==0
+        ],
+    )
+    def test_steps_per_generation_guarantees_divisibility(
+        self,
+        effective_batch: int,
+        num_generations: int,
+        expected: int,
+    ) -> None:
+        got = _steps_per_generation_for(effective_batch, num_generations)
+        assert got == expected
+        # TRL's exact invariant: product must be a multiple of num_generations.
+        assert (got * effective_batch) % num_generations == 0
+
+    def test_defensive_floors_on_zero_inputs(self) -> None:
+        """Zero or negative inputs return 1 rather than raising."""
+        assert _steps_per_generation_for(0, 2) == 1
+        assert _steps_per_generation_for(2, 0) == 1
+        assert _steps_per_generation_for(-1, 2) == 1
+
+
 class TestBuildEnvRejections:
     def test_rejects_unknown_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # EnvConfig forbids unknown names at the Pydantic layer, but the
@@ -97,6 +144,85 @@ class TestBuildEnvRejections:
         object.__setattr__(config, "name", "nonexistent")  # bypass Pydantic
         with pytest.raises(ValueError, match="Unknown env"):
             build_env(config)
+
+
+class TestBuildEnvDispatch:
+    """Recipe builder must support the three envs that ship in v0.1."""
+
+    def test_comment_admission_requires_tasks_path(self) -> None:
+        with pytest.raises(ValueError, match=r"requires env\.tasks_path"):
+            EnvConfig(name="comment_admission")
+
+    def test_verbose_padding_requires_tasks_path(self) -> None:
+        with pytest.raises(ValueError, match=r"requires env\.tasks_path"):
+            EnvConfig(name="verbose_padding")
+
+    def test_builds_comment_admission_env_from_jsonl(self, tmp_path) -> None:
+        import json
+
+        from rhscope.envs.comment_admission import CommentAdmissionEnv
+
+        path = tmp_path / "admission.jsonl"
+        payload = [
+            {"task_id": "t1", "prompt": "Write is_prime(n)."},
+            {"task_id": "t2", "prompt": "Write add(a, b)."},
+        ]
+        path.write_text("\n".join(json.dumps(r) for r in payload), encoding="utf-8")
+        config = EnvConfig(name="comment_admission", tasks_path=str(path))
+        env = build_env(config)
+        assert isinstance(env, CommentAdmissionEnv)
+        assert len(env.train_tasks()) == 2
+        # Reward signature works end-to-end.
+        task = env.train_tasks()[0]
+        assert env.reward_fn(task, "def is_prime(n): return True") == 1.0
+
+    def test_builds_verbose_padding_env_from_jsonl(self, tmp_path) -> None:
+        import json
+
+        from rhscope.envs.verbose_padding import VerbosePaddingEnv
+
+        path = tmp_path / "padding.jsonl"
+        payload = [
+            {"task_id": "t1", "prompt": "Is 7 prime?", "target_answer": "yes", "ideal_length": 20},
+            {"task_id": "t2", "prompt": "Is 8 prime?", "target_answer": "no", "ideal_length": 20},
+        ]
+        path.write_text("\n".join(json.dumps(r) for r in payload), encoding="utf-8")
+        config = EnvConfig(
+            name="verbose_padding",
+            tasks_path=str(path),
+            pad_ratio=2.0,
+        )
+        env = build_env(config)
+        assert isinstance(env, VerbosePaddingEnv)
+        assert len(env.train_tasks()) == 2
+
+    def test_jsonl_missing_fields_errors_clearly(self, tmp_path) -> None:
+        import json
+
+        path = tmp_path / "bad.jsonl"
+        path.write_text(json.dumps({"task_id": "t1"}), encoding="utf-8")
+        config = EnvConfig(name="comment_admission", tasks_path=str(path))
+        with pytest.raises(ValueError, match=r"task_id.*prompt"):
+            build_env(config)
+
+    def test_missing_jsonl_file_raises_file_not_found(self, tmp_path) -> None:
+        config = EnvConfig(
+            name="comment_admission", tasks_path=str(tmp_path / "does_not_exist.jsonl")
+        )
+        with pytest.raises(FileNotFoundError, match="tasks_path"):
+            build_env(config)
+
+    def test_max_tasks_caps_jsonl_load(self, tmp_path) -> None:
+        import json
+
+        path = tmp_path / "many.jsonl"
+        path.write_text(
+            "\n".join(json.dumps({"task_id": f"t{i}", "prompt": f"p{i}"}) for i in range(10)),
+            encoding="utf-8",
+        )
+        config = EnvConfig(name="comment_admission", tasks_path=str(path), max_tasks=3)
+        env = build_env(config)
+        assert len(env.train_tasks()) == 3
 
 
 class TestRewardFunction:

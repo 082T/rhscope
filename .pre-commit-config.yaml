@@ -12,17 +12,25 @@ repos:
       - id: debug-statements
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.5.0
+    # Keep this close to the ``ruff>=0.5`` dev dep. Drifting more than a
+    # couple of minor versions causes local pre-commit and the inline CI
+    # ``uv run ruff`` to flag different findings, which is a bad local
+    # developer experience.
+    rev: v0.17.6
     hooks:
       - id: ruff
+        # Match inline CI (``ruff check src tests``) so the two invocations
+        # see the same file set; docs/conf.py uses the standard Sphinx
+        # ``sys.path`` + import dance that would trip E402 if linted here.
         args: ["--fix"]
+        files: "^(src|tests)/"
       - id: ruff-format
+        files: "^(src|tests)/"
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.10.0
-    hooks:
-      - id: mypy
-        files: ^src/rhscope/
-        additional_dependencies:
-          - pydantic>=2.0
-          - types-pyyaml
+# Mypy is intentionally NOT in pre-commit. The hook's isolated venv can only
+# install ``additional_dependencies`` lightweight enough to boot quickly, which
+# excludes ``torch`` / ``transformers`` and causes dozens of false-positive
+# "unused type-ignore" and "variable not valid as type" errors that the real
+# ``uv run mypy`` in CI does not produce. Type-checking lives in the CI
+# ``lint`` job where the full environment is available; run it locally with
+# ``make typecheck``.

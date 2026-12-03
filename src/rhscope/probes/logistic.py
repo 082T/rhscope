@@ -40,7 +40,13 @@ class LogisticProbe(Probe):
         self._bias: torch.Tensor = torch.zeros(1, dtype=torch.float32)
         self._l2 = float(l2)
         self._max_iter = int(max_iter)
-        self._metadata.extra.setdefault("l2", self._l2)
+        # Unconditional assignment so the constructor kwarg is the source
+        # of truth. ``setdefault`` would let a stale pre-existing
+        # ``metadata.extra["l2"]`` silently override the explicit kwarg on
+        # a load+resave cycle - producing a probe that fit with one l2
+        # but saved a different one.
+        self._metadata.set_extra("l2", self._l2)
+        self._metadata.set_extra("max_iter", self._max_iter)
 
     @property
     def weights(self) -> torch.Tensor:
@@ -115,6 +121,20 @@ class LogisticProbe(Probe):
 
         optimizer.step(closure)  # type: ignore[no-untyped-call]
 
+        # Post-fit NaN/inf guard. Input-level finiteness is already
+        # enforced in ``_validate_fit_input``, but LBFGS can still diverge
+        # into non-finite weights on pathological inputs (near-zero
+        # l2, exact collinearity, extreme feature magnitudes). Returning
+        # NaN weights silently poisons every downstream ``score`` call;
+        # mirror ``MLPProbe``'s diverged-training policy and refuse.
+        if not (torch.isfinite(w).all() and torch.isfinite(b).all()):
+            raise RuntimeError(
+                "LogisticProbe.fit: LBFGS produced non-finite weights "
+                "(NaN / +-inf). Try increasing ``l2``, standardizing the "
+                "activation scale (e.g. insert ``WhitenActivations`` before "
+                "``fit_layers``), or reducing ``max_iter``."
+            )
+
         self._weights = w.detach().clone()
         self._bias = b.detach().clone()
 
@@ -169,4 +189,13 @@ class LogisticProbe(Probe):
             raise ValueError(
                 f"{name} has hidden dim {tensor.shape[1]}, "
                 f"metadata expects {self._metadata.hidden_dim}."
+            )
+        # A single non-finite element silently poisons the LBFGS fit
+        # (NaN loss / inf gradient); the scipy wrapper would return a
+        # NaN weight vector that scores every example to NaN
+        # downstream. Refuse at the input boundary.
+        if not torch.isfinite(tensor).all():
+            raise ValueError(
+                f"{name} contains non-finite values (NaN / +-inf); refusing "
+                f"to fit."
             )

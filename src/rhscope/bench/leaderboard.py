@@ -262,9 +262,11 @@ def monitors_to_handles(
         sources: Optional mapping of the same names to source paths (local
             stem or Hub ID) for provenance display. Defaults to ``"local"``.
     """
+    from rhscope.monitor import ProbeHackMonitor
+
     handles: list[ProbeHandle] = []
     for name, monitor in monitors.items():
-        if monitor.requires_base_model is None:
+        if not isinstance(monitor, ProbeHackMonitor):
             raise TypeError(
                 f"monitors_to_handles only supports probe-backed monitors; "
                 f"{name!r} wraps a model-agnostic detector. Benchmark it "

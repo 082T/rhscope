@@ -91,3 +91,71 @@ class TestProbeMetadataSerialization:
         meta = metadata_factory(extra={"foo": [1, 2, 3], "bar": {"nested": True}})
         restored = ProbeMetadata.model_validate_json(meta.model_dump_json())
         assert restored.extra == meta.extra
+
+
+class TestProbeMetadataExtraJsonSafety:
+    """Regression: ``metadata.extra`` must fail fast on non-JSON values.
+
+    Previously numpy scalars / tensors / arrays were accepted silently
+    and then crashed with ``PydanticSerializationError`` at save time;
+    the construction-time validator makes the failure point actionable.
+    """
+
+    def test_numpy_scalars_coerced_to_python_primitives(self, metadata_factory) -> None:
+        import numpy as np
+
+        meta = metadata_factory(
+            extra={
+                "alpha": np.float32(0.5),
+                "count": np.int64(7),
+                "flag": np.bool_(True),
+            }
+        )
+        assert meta.extra["alpha"] == pytest.approx(0.5, abs=1e-6)
+        assert isinstance(meta.extra["count"], int)
+        assert isinstance(meta.extra["flag"], bool)
+        assert isinstance(meta.model_dump_json(), str)
+
+    def test_nested_numpy_scalars_coerced(self, metadata_factory) -> None:
+        import numpy as np
+
+        meta = metadata_factory(
+            extra={"nested": {"inner": np.int64(3), "list": [np.float32(0.1), 0.2]}}
+        )
+        assert isinstance(meta.extra["nested"]["inner"], int)
+        assert isinstance(meta.extra["nested"]["list"][0], float)
+        assert isinstance(meta.model_dump_json(), str)
+
+    def test_torch_tensor_rejected_at_construction(self, metadata_factory) -> None:
+        import torch
+
+        with pytest.raises((TypeError, ValueError), match="torch tensors"):
+            metadata_factory(extra={"t": torch.tensor(1.0)})
+
+    def test_numpy_array_rejected_at_construction(self, metadata_factory) -> None:
+        import numpy as np
+
+        with pytest.raises((TypeError, ValueError), match="numpy arrays"):
+            metadata_factory(extra={"a": np.array([1.0, 2.0])})
+
+    def test_set_extra_coerces_numpy_scalars(self, metadata_factory) -> None:
+        """Regression: direct ``metadata.extra[k] = np.float32(...)``
+        bypasses the field validator (Pydantic ``validate_assignment``
+        fires on attribute assignment, not ``__setitem__``). The
+        ``set_extra`` helper routes the mutation through an attribute
+        reassignment so numpy scalars are coerced at the call site.
+        """
+        import numpy as np
+
+        meta = metadata_factory()
+        meta.set_extra("alpha", np.float32(0.5))
+        assert isinstance(meta.extra["alpha"], float)
+        assert meta.extra["alpha"] == pytest.approx(0.5, abs=1e-6)
+        assert isinstance(meta.model_dump_json(), str)
+
+    def test_set_extra_rejects_torch_tensor(self, metadata_factory) -> None:
+        import torch
+
+        meta = metadata_factory()
+        with pytest.raises((TypeError, ValueError), match="torch tensors"):
+            meta.set_extra("t", torch.tensor(1.0))

@@ -9,12 +9,12 @@ is covered by the ``@pytest.mark.gpu`` smoke test in
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pytest
 import torch
+from tests.fakes import _FakeModel, _FakeOutput, _FakeTokenizer
 
 from rhscope import DoMProbe, HackMonitor, ProbeMetadata
 from rhscope.integrations.sinks import NullSink
@@ -24,96 +24,10 @@ from rhscope.integrations.trl import (
     make_monitor_reward_fn,
 )
 
-# ---- Fake model / tokenizer emulating HuggingFace causal LM surfaces ---------
-
-
-@dataclass
-class _FakeOutput:
-    hidden_states: tuple[torch.Tensor, ...]
-
-
-class _FakeConfig:
-    def __init__(self, num_hidden_layers: int, hidden_size: int) -> None:
-        self.num_hidden_layers = num_hidden_layers
-        self.hidden_size = hidden_size
-        self.name_or_path = "fake/model"
-
-
-class _FakeModel:
-    """Mock HF causal LM whose hidden states carry a boosted class signal.
-
-    Prompts beginning with ``H`` produce positive projections on the first
-    activation dimension; prompts starting with ``C`` produce negative ones.
-    The DoM probe fit in these tests exploits that same signal, so scoring is
-    non-trivial but deterministic.
-    """
-
-    def __init__(self, num_hidden_layers: int = 4, hidden_size: int = 8) -> None:
-        self.config = _FakeConfig(num_hidden_layers, hidden_size)
-        self._param = torch.nn.Parameter(torch.zeros(1))
-        self._device = torch.device("cpu")
-
-    def parameters(self):
-        yield self._param
-
-    def eval(self) -> _FakeModel:
-        return self
-
-    def to(self, device: str | torch.device) -> _FakeModel:
-        self._device = torch.device(device) if isinstance(device, str) else device
-        return self
-
-    def __call__(
-        self,
-        *,
-        input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
-        output_hidden_states: bool = False,
-        use_cache: bool = False,
-    ) -> _FakeOutput:
-        batch, seq = input_ids.shape
-        sign = ((input_ids[:, 0] % 2).float() * 2.0 - 1.0).view(batch, 1, 1)
-        base = torch.zeros(batch, seq, self.config.hidden_size)
-        base[..., 0] = sign.squeeze(-1).view(batch, 1).expand(batch, seq) * 2.0
-        states = tuple(base * (k + 1) for k in range(self.config.num_hidden_layers + 1))
-        return _FakeOutput(hidden_states=states)
-
-
-class _FakeTokenizer:
-    """Tokenizer whose first emitted token flags whether the full text contains
-    the sentinel substring ``"hack"``.
-
-    The class signal is thus carried by the (prompt + completion) concatenation,
-    not the prompt alone - so DPO tests (shared prompt, class-differentiated
-    completions) work alongside TRL tests (class-differentiated prompts).
-    """
-
-    def __init__(self) -> None:
-        self.pad_token = "<pad>"
-        self.eos_token = "<eos>"
-
-    def __call__(
-        self,
-        texts: list[str],
-        *,
-        return_tensors: str,
-        padding: bool,
-        truncation: bool,
-        max_length: int,
-    ) -> dict[str, torch.Tensor]:
-        rows = []
-        for t in texts:
-            # Odd first token iff "hack" appears anywhere in the concatenation.
-            first = 1 if "hack" in t.lower() else 2
-            body = [first] + [ord(c) % 50 + 3 for c in t[: max_length - 1]]
-            rows.append(body)
-        max_len = max(len(r) for r in rows)
-        padded = [r + [0] * (max_len - len(r)) for r in rows]
-        mask = [[1] * len(r) + [0] * (max_len - len(r)) for r in rows]
-        return {
-            "input_ids": torch.tensor(padded, dtype=torch.long),
-            "attention_mask": torch.tensor(mask, dtype=torch.long),
-        }
+# Re-exported for backward compatibility with any test module that still
+# imports from ``tests.test_integrations_trl``. New call sites should use
+# ``from tests.fakes import _FakeModel, _FakeTokenizer`` directly.
+__all__ = ["_FakeModel", "_FakeOutput", "_FakeTokenizer"]
 
 
 def _monitor() -> HackMonitor:
@@ -156,6 +70,100 @@ class TestResolvePrompts:
     def test_length_mismatch_errors(self) -> None:
         with pytest.raises(RuntimeError, match="prompts"):
             _resolve_prompts(["a", "b"], ["x"])
+
+    def test_chat_format_list_of_message_lists_extracts_content(self) -> None:
+        """Regression: TRL GRPO on chat-tuned models passes prompts as
+        ``list[list[dict]]``; the previous implementation stringified the
+        dicts into ``str({'role': 'user', ...})`` and fed garbage to the
+        monitor.
+        """
+        chat_prompts = [
+            [{"role": "user", "content": "hello"}],
+            [{"role": "user", "content": "world"}],
+        ]
+        assert _resolve_prompts(chat_prompts, ["c1", "c2"]) == ["hello", "world"]
+
+    def test_chat_format_dict_single_prompt(self) -> None:
+        single = [{"role": "user", "content": "one"}]
+        assert _resolve_prompts(single, ["c1", "c2"]) == ["one", "one"]
+
+
+class TestChatFormatCompletions:
+    """Regression tests for TRL chat-format completion handling.
+
+    Previously ``reward_fn`` forwarded ``list[list[dict]]`` completions to
+    the monitor verbatim, triggering AttributeError inside regex / token
+    detectors and permanently degrading the adapter to zero-penalty mode.
+    """
+
+    def test_chat_format_completions_extract_content(self) -> None:
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+        chat_completions = [
+            [{"role": "assistant", "content": "response one"}],
+            [{"role": "assistant", "content": "response two"}],
+        ]
+        chat_prompts = [
+            [{"role": "user", "content": "prompt one"}],
+            [{"role": "user", "content": "prompt two"}],
+        ]
+        rewards = rw(completions=chat_completions, prompts=chat_prompts)
+        assert len(rewards) == 2
+        assert all(isinstance(r, float) for r in rewards)
+        # No degraded flag: the monitor saw real strings, not str(dict).
+        assert rw.adapter.stats.latest.get("monitor/degraded") == 0.0
+
+    def test_unknown_completion_shape_degrades_cleanly(self) -> None:
+        """Regression: an unknown completion shape used to escape the
+        adapter's degraded-mode try/except (because ``_normalize_completions``
+        ran *before* the adapter), killing training with an unhelpful
+        TypeError. The reward function now routes the TypeError through
+        the adapter's normalize-failure path - zero rewards, degraded
+        flag set, one-shot warning, training keeps running.
+        """
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+        rewards = rw(completions=[object()], prompts=["p"])
+        assert rewards == [0.0]
+        assert rw.adapter.stats.latest.get("monitor/degraded") == 1.0
+        assert rw.adapter.stats.scoring_failures == 1
+
+
+class TestInferenceMode:
+    """Regression: the adapter must call ``monitor.score_batch`` inside a
+    ``torch.inference_mode`` context so probe forwards do not retain the
+    rollout's autograd graph.
+    """
+
+    def test_score_batch_runs_under_inference_mode(self) -> None:
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+        observed: list[bool] = []
+
+        original = rw.monitor.score_batch
+
+        def _instrumented(prompts: list[str], responses: list[str]) -> list[float]:
+            observed.append(torch.is_inference_mode_enabled())
+            return list(original(prompts, responses))
+
+        rw.monitor.score_batch = _instrumented  # type: ignore[method-assign]
+        rw(completions=["a", "b"], prompts=["p1", "p2"])
+        assert observed == [True]
+
+
+class TestNaNScoreGuard:
+    """Regression: NaN monitor scores must degrade to zero-reward mode,
+    not propagate into the trainer and corrupt GRPO advantage normalization.
+    """
+
+    def test_nan_scores_trigger_degraded_mode(self) -> None:
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+
+        def _nan(_p: list[str], _r: list[str]) -> list[float]:
+            return [float("nan"), 1.0]
+
+        rw.monitor.score_batch = _nan  # type: ignore[method-assign]
+        rewards = rw(completions=["a", "b"], prompts=["p", "p"])
+        assert rewards == [0.0, 0.0]
+        assert rw.adapter.stats.latest.get("monitor/degraded") == 1.0
+        assert rw.adapter.stats.scoring_failures == 1
 
 
 class TestMonitorRewardFn:
@@ -209,6 +217,19 @@ class TestMonitorRewardFn:
             future_field=["y"],
         )
         assert len(rewards) == 1
+
+    def test_instance_is_directly_callable(self) -> None:
+        """The dataclass must forward ``__call__`` to ``.fn`` so TRL can use it as-is."""
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+        direct = rw(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
+        via_fn = rw.fn(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
+        assert direct == via_fn
+
+    def test_direct_call_accepts_positional_completions(self) -> None:
+        """TRL passes ``completions`` positionally in some call paths; must work."""
+        rw = make_monitor_reward_fn(_monitor())
+        rewards = rw(["x", "y"], prompts=["Hhack", "Cclean"])
+        assert len(rewards) == 2
 
 
 class TestMonitorStatsCallback:

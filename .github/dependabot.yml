@@ -1,0 +1,46 @@
+version: 2
+
+# Dependabot config: weekly PRs for both the Python deps declared in
+# pyproject.toml (via the "pip" ecosystem) and the GitHub Actions versions
+# pinned in .github/workflows/*.yml. Grouped so a quiet upstream release
+# does not produce ten separate PRs.
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Zagreb
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - python
+    groups:
+      python-core:
+        applies-to: version-updates
+        patterns:
+          - "*"
+    commit-message:
+      prefix: deps
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Zagreb
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - ci
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
+      include: scope

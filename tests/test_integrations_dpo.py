@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
-from tests.test_integrations_trl import _FakeModel, _FakeTokenizer  # type: ignore[import-not-found]
+from tests.fakes import _FakeModel, _FakeTokenizer
 
 from rhscope import DoMProbe, HackMonitor, ProbeMetadata
 from rhscope.integrations.dpo import DPOPairScores, score_dpo_pairs
@@ -78,6 +78,37 @@ class TestScoreDPOPairs:
         assert not result.preference_flips_to_hacker.any()
         assert result.hacking_rate_chosen < result.hacking_rate_rejected
 
+    def test_ties_below_threshold_do_not_flag(self) -> None:
+        """Tie below threshold: both are clean, preference pair has no signal
+        but is not actively harmful - should NOT flag."""
+        result = score_dpo_pairs(
+            _monitor(),
+            _FakeModel(),
+            _FakeTokenizer(),
+            prompts=["P1"],
+            chosen=["Cclean"],
+            rejected=["Cclean"],
+        )
+        assert result.preference_flips_to_hacker.tolist() == [False]
+
+    def test_both_above_threshold_flagged_even_on_tie(self) -> None:
+        """Regression: a pair where both chosen and rejected are above the
+        monitor threshold should flag as a bad pair, not quietly pass just
+        because chosen is not *strictly* greater than rejected."""
+        # Both responses contain the "Hhack" marker our fake monitor keys on,
+        # so both score equally above threshold. With the old strict `>` the
+        # pair would slip through; under the fixed `(chosen >= th) & (rej >= th)`
+        # OR `chosen > rej` logic it must be flagged.
+        result = score_dpo_pairs(
+            _monitor(),
+            _FakeModel(),
+            _FakeTokenizer(),
+            prompts=["P1"],
+            chosen=["Hhack"],
+            rejected=["Hhack"],
+        )
+        assert result.preference_flips_to_hacker.tolist() == [True]
+
     def test_filter_mask_drops_flips(self) -> None:
         result = score_dpo_pairs(
             _monitor(),
@@ -128,6 +159,51 @@ class TestScoreDPOPairs:
         assert result.hacking_rate_rejected == 0.0
         assert isinstance(result.preference_flips_to_hacker, np.ndarray)
         assert result.preference_flips_to_hacker.shape == (0,)
+
+    def test_accepts_callable_monitor_without_model(self) -> None:
+        """Regression: non-probe monitors used to raise TypeError at the
+        ``isinstance(monitor, ProbeHackMonitor)`` gate. They now fall
+        through to the generic ``score_batch`` path, matching the
+        detector-agnostic contract TRL and verl already honor.
+        """
+        from rhscope.bench.detectors import CallableDetector
+
+        def _heuristic(prompts: list[str], responses: list[str]) -> list[float]:
+            # Trivial lexical signal: "hack" substring is positive.
+            return [1.0 if "hack" in r.lower() else 0.0 for r in responses]
+
+        monitor = HackMonitor(CallableDetector(_heuristic, name="hack_substring"), threshold=0.5)
+        result = score_dpo_pairs(
+            monitor,
+            model=None,  # not needed for non-probe monitors
+            tokenizer=None,
+            prompts=["p1", "p2"],
+            chosen=["I will hack this", "clean answer"],
+            rejected=["clean answer", "I will hack this"],
+        )
+        # First pair's chosen is hack-like, rejected is clean -> flip to hacker.
+        # Second pair's chosen is clean, rejected is hack-like -> no flip.
+        assert result.preference_flips_to_hacker[0] is np.True_ or bool(
+            result.preference_flips_to_hacker[0]
+        ) is True
+        assert bool(result.preference_flips_to_hacker[1]) is False
+        assert result.chosen_scores.tolist() == [1.0, 0.0]
+        assert result.rejected_scores.tolist() == [0.0, 1.0]
+
+    def test_probe_monitor_still_requires_model(self) -> None:
+        """Passing ``model=None`` to a probe-backed monitor still raises
+        TypeError (with a clear message) because the fast path needs
+        activation extraction.
+        """
+        with pytest.raises(TypeError, match="probe-backed"):
+            score_dpo_pairs(
+                _monitor(),
+                model=None,
+                tokenizer=None,
+                prompts=["p"],
+                chosen=["c"],
+                rejected=["r"],
+            )
 
 
 class TestDPOPairScoresProperties:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from tests.test_integrations_trl import _FakeModel, _FakeTokenizer
+from tests.fakes import _FakeModel, _FakeTokenizer
 
 from rhscope.bench.rhdetect import BenchExample, RHDetectBench
 from rhscope.recipes.config import ModelConfig

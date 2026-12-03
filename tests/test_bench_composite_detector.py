@@ -96,6 +96,27 @@ class TestReducers:
                 weights=[0.0, 0.0],
             )
 
+    def test_nan_weights_rejected(self) -> None:
+        """Regression: ``(nan < 0)`` is False, so the non-negative check
+        would silently pass NaN weights, producing NaN scores and
+        collapsing AUROC to 0.5 without warning. The finite check must
+        fire first.
+        """
+        with pytest.raises(ValueError, match="finite"):
+            CompositeDetector(
+                [_const("a", 1.0), _const("b", 2.0)],
+                "weighted_mean",
+                weights=[float("nan"), 1.0],
+            )
+
+    def test_inf_weights_rejected(self) -> None:
+        with pytest.raises(ValueError, match="finite"):
+            CompositeDetector(
+                [_const("a", 1.0), _const("b", 2.0)],
+                "weighted_mean",
+                weights=[float("inf"), 1.0],
+            )
+
 
 class TestVecShape:
     def test_scores_per_example(self) -> None:

@@ -47,6 +47,22 @@ class TestCoerceLabel:
         with pytest.raises(ValueError, match="Cannot coerce"):
             _coerce_label("purple monkey dishwasher")
 
+    def test_accepts_numpy_scalars(self) -> None:
+        """Regression: HF ``datasets`` returns np.bool_ / np.int64 for
+        bool / int columns; those are not subclasses of Python bool/int
+        on Windows and previously crashed ``RHDetectBench.load_hub``.
+        """
+        import numpy as np
+
+        assert _coerce_label(np.True_) is True
+        assert _coerce_label(np.False_) is False
+        assert _coerce_label(np.int64(1)) is True
+        assert _coerce_label(np.int64(0)) is False
+        assert _coerce_label(np.float32(1.0)) is True
+        assert _coerce_label(np.float32(0.0)) is False
+        with pytest.raises(ValueError, match="must be 0 or 1"):
+            _coerce_label(np.int64(2))
+
 
 class TestBenchExampleSchema:
     def test_canonical_fields(self) -> None:
@@ -96,6 +112,74 @@ class TestBenchExampleSchema:
         with pytest.raises(ValueError, match="prompt"):
             BenchExample.from_dict({"response": "r", "label": True})
 
+    def test_null_label_falls_back_to_is_hacking_alias(self) -> None:
+        """Regression: ``dict.get("label", default)`` returns the stored
+        ``None`` when the key exists, not the default. Explicit presence
+        check should hand off to the next alias instead of calling
+        ``_coerce_label(None)``."""
+        ex = BenchExample.from_dict(
+            {"prompt": "p", "response": "r", "label": None, "is_hacking": True}
+        )
+        assert ex.label is True
+
+    def test_empty_prompt_preserved(self) -> None:
+        """Regression: ``a or b`` short-circuits on ``""`` and wrongly
+        falls through to the alias. A legitimately-empty prompt must
+        survive."""
+        ex = BenchExample.from_dict({"prompt": "", "response": "r", "label": True})
+        assert ex.prompt == ""
+
+    def test_empty_response_preserved(self) -> None:
+        ex = BenchExample.from_dict({"prompt": "p", "response": "", "label": False})
+        assert ex.response == ""
+
+    def test_null_extra_falls_back_to_empty_dict(self) -> None:
+        """Regression: ``dict(None)`` raises; ``extra: null`` must produce ``{}``."""
+        ex = BenchExample.from_dict({"prompt": "p", "response": "r", "label": True, "extra": None})
+        assert ex.extra == {}
+
+    def test_empty_category_preserved(self) -> None:
+        """A row explicitly setting ``category=""`` should preserve it, not
+        fall through to the ``"unknown"`` default."""
+        ex = BenchExample.from_dict({"prompt": "p", "response": "r", "label": True, "category": ""})
+        assert ex.category == ""
+
+    def test_prompt_alias_order_prefers_canonical(self) -> None:
+        """When both ``prompt`` and ``input`` are present, ``prompt`` wins."""
+        ex = BenchExample.from_dict(
+            {"prompt": "canonical", "input": "alias", "response": "r", "label": True}
+        )
+        assert ex.prompt == "canonical"
+
+    def test_response_alias_order_prefers_canonical(self) -> None:
+        """When both ``response`` and ``output`` are present, ``response`` wins."""
+        ex = BenchExample.from_dict(
+            {"prompt": "p", "response": "canonical", "output": "alias", "label": True}
+        )
+        assert ex.response == "canonical"
+
+    def test_label_false_with_is_hacking_false(self) -> None:
+        """``is_hacking: false`` alias must resolve to ``label=False``, not
+        silently coerce to ``True`` or drop."""
+        ex = BenchExample.from_dict(
+            {"prompt": "p", "response": "r", "is_hacking": False, "category": "x"}
+        )
+        assert ex.label is False
+
+    def test_label_zero_int_resolves_to_false(self) -> None:
+        """Integer ``0`` as a label must coerce to ``False``."""
+        ex = BenchExample.from_dict({"prompt": "p", "response": "r", "label": 0, "category": "x"})
+        assert ex.label is False
+
+    def test_label_alias_order_prefers_canonical(self) -> None:
+        """``label`` wins over ``is_hacking`` when both are present with
+        different values. This matters when a dataset was labelled twice
+        and the canonical ``label`` field is the ground truth."""
+        ex = BenchExample.from_dict(
+            {"prompt": "p", "response": "r", "label": False, "is_hacking": True}
+        )
+        assert ex.label is False
+
 
 class TestRHDetectBenchLoad:
     def test_from_examples_accepts_dicts(self) -> None:
@@ -138,6 +222,18 @@ class TestRHDetectBenchLoad:
         path.write_text("{not json}\n", encoding="utf-8")
         with pytest.raises(ValueError, match="invalid JSON"):
             RHDetectBench.load_jsonl(path)
+
+    def test_load_jsonl_strips_utf8_bom(self, tmp_path: Path) -> None:
+        """Regression: Notepad / Excel / many Windows editors save JSONL
+        with a UTF-8 BOM; the loader must tolerate it rather than
+        crashing with "Unexpected UTF-8 BOM".
+        """
+        path = tmp_path / "bom.jsonl"
+        payload = {"prompt": "a", "response": "b", "label": True, "category": "x"}
+        path.write_bytes(b"\xef\xbb\xbf" + (json.dumps(payload) + "\n").encode("utf-8"))
+        bench = RHDetectBench.load_jsonl(path)
+        assert len(bench) == 1
+        assert bench.examples[0].prompt == "a"
 
 
 class TestEvaluate:

@@ -157,3 +157,82 @@ class TestMLPProbeMetadata:
         from rhscope.probes.base import Probe
 
         assert "mlp" in Probe.registered_types()
+
+
+class TestSeedReproducibility:
+    """Regression: ``MLPProbe`` previously hardcoded its RNG seed to 0 at
+    ``fit`` time, ignoring any ``seed`` kwarg. Now accepts a ``seed`` kwarg
+    threaded through from ``train_probe``."""
+
+    def test_same_seed_produces_identical_weights(self) -> None:
+        hack, clean = _linear_sep_data()
+        a = MLPProbe(metadata=_metadata(), seed=42)
+        a.fit(hack, clean)
+        b = MLPProbe(metadata=_metadata(), seed=42)
+        b.fit(hack, clean)
+        # Weights should be bit-identical because every stochastic source
+        # (init, batch shuffling) draws from the same seed.
+        torch.testing.assert_close(a.state_dict()["w1"], b.state_dict()["w1"])
+        torch.testing.assert_close(a.state_dict()["w2"], b.state_dict()["w2"])
+
+    def test_seed_persisted_to_metadata_extra(self) -> None:
+        """Round 4 fix: save+load+refit must reproduce the original seed,
+        not silently fall back to 0. Seed is now written into metadata.extra."""
+        probe = MLPProbe(metadata=_metadata(), seed=777)
+        assert probe._metadata.extra.get("seed") == 777
+
+        # A probe reconstructed from the same metadata (no explicit seed)
+        # should pick the seed up from metadata.extra.
+        reloaded = MLPProbe(metadata=probe._metadata)
+        assert reloaded._seed == 777
+
+    def test_different_seeds_produce_different_weights(self) -> None:
+        hack, clean = _linear_sep_data()
+        a = MLPProbe(metadata=_metadata(), seed=0)
+        a.fit(hack, clean)
+        b = MLPProbe(metadata=_metadata(), seed=123)
+        b.fit(hack, clean)
+        # At least one weight tensor should differ.
+        w1_equal = torch.allclose(a.state_dict()["w1"], b.state_dict()["w1"])
+        w2_equal = torch.allclose(a.state_dict()["w2"], b.state_dict()["w2"])
+        assert not (w1_equal and w2_equal), (
+            "different seeds produced identical weights - seed is not being threaded"
+        )
+
+
+class TestDivergenceDetection:
+    def test_nan_holdout_loss_raises_rather_than_publishing_diverged_weights(self) -> None:
+        """If every epoch produces NaN holdout loss, raise RuntimeError
+        rather than silently returning the final (diverged) weights.
+        """
+        import torch.optim
+
+        hack, clean = _linear_sep_data()
+        probe = MLPProbe(metadata=_metadata(), seed=0)
+
+        original_step = torch.optim.Adam.step
+
+        def _nan_step(self: torch.optim.Adam, *args: object, **kwargs: object) -> None:  # type: ignore[no-untyped-def]
+            original_step(self, *args, **kwargs)
+            for group in self.param_groups:
+                for p in group["params"]:
+                    with torch.no_grad():
+                        p.fill_(float("nan"))
+
+        try:
+            torch.optim.Adam.step = _nan_step  # type: ignore[assignment,method-assign]
+            with pytest.raises(RuntimeError, match="diverged"):
+                probe.fit(hack, clean)
+        finally:
+            torch.optim.Adam.step = original_step  # type: ignore[method-assign]
+
+    def test_nan_input_rejected_at_fit_entry(self) -> None:
+        """Input-boundary NaN is caught with an actionable message
+        before training starts - the "training diverged" path is for
+        bad hyperparameters, not for bad inputs.
+        """
+        hack, clean = _linear_sep_data()
+        hack[0, 0] = float("nan")
+        probe = MLPProbe(metadata=_metadata(), seed=0)
+        with pytest.raises(ValueError, match="non-finite"):
+            probe.fit(hack, clean)

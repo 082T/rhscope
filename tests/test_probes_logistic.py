@@ -60,6 +60,43 @@ class TestLogisticFit:
         with pytest.raises(ValueError, match="at least one row"):
             probe.fit(torch.zeros(0, 16), torch.randn(10, 16))
 
+    def test_nan_input_rejected(self) -> None:
+        hack, clean = _separable_activations()
+        hack[0, 0] = float("nan")
+        probe = LogisticProbe(_make_metadata())
+        with pytest.raises(ValueError, match="non-finite"):
+            probe.fit(hack, clean)
+
+    def test_nan_weights_post_fit_rejected(self) -> None:
+        """Regression: if LBFGS diverges to NaN weights on ill-conditioned
+        input, the probe must refuse rather than silently publishing a
+        NaN-scoring probe that pokes the user with a misleading
+        "scores must be finite" AUROC error downstream.
+        """
+        import torch.optim
+
+        hack, clean = _separable_activations(gap=3.0)
+        probe = LogisticProbe(_make_metadata(), l2=0.0, max_iter=2)
+
+        # Force LBFGS to produce non-finite weights by monkey-patching the
+        # optimizer step; the input guard has already passed.
+        original_step = torch.optim.LBFGS.step
+
+        def _nan_step(self, closure=None):  # type: ignore[no-untyped-def]
+            original_step(self, closure)
+            for group in self.param_groups:
+                for p in group["params"]:
+                    with torch.no_grad():
+                        p.fill_(float("nan"))
+            return torch.tensor(float("nan"))
+
+        try:
+            torch.optim.LBFGS.step = _nan_step  # type: ignore[method-assign]
+            with pytest.raises(RuntimeError, match="non-finite"):
+                probe.fit(hack, clean)
+        finally:
+            torch.optim.LBFGS.step = original_step  # type: ignore[method-assign]
+
 
 class TestLogisticScore:
     def test_score_returns_logits(self) -> None:

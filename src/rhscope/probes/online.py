@@ -15,8 +15,14 @@ Use cases:
   direction at every step.
 - Ablations that need to roll the probe forward one batch at a time.
 
-Mathematically equivalent to a plain DoM probe refit on every sample
-seen so far (no forgetting factor). Serialisation goes through the same
+Mathematically equivalent to an **un-whitened** :class:`DoMProbe`
+refit on every sample seen so far (no forgetting factor, no covariance
+tracking). Users comparing against a `whiten=True` baseline probe (the
+Ledoit-Wolf-shrunken variant that ``DoMProbe`` defaults to) are
+comparing a shrunken direction against an un-shrunken one - set
+``whiten=False`` on the baseline for a like-for-like comparison, or
+snapshot the online probe and whiten the snapshot explicitly if you
+need the shrunken form. Serialisation goes through the same
 SafeTensors + JSON-sidecar path as every other probe; ``snapshot(...)``
 is a convenience that returns a plain :class:`DoMProbe` with the same
 direction for callers that want the simpler object.
@@ -192,25 +198,67 @@ class OnlineProbe(Probe):
                 f"{which}_activations has hidden dim {arr.shape[1]}, "
                 f"probe expects {self._metadata.hidden_dim}."
             )
-        batch_sum = arr.sum(dim=0)
+        # A non-finite element is permanent: once a NaN lands in a
+        # running mean, every subsequent partial_fit round rebuilds the
+        # mean from it and the probe is corrupted for the rest of the
+        # run. Refuse at the ingest boundary so the caller sees the
+        # bad batch, not a silently-poisoned snapshot an hour later.
+        if not torch.isfinite(arr).all():
+            raise ValueError(
+                f"{which}_activations contains non-finite values (NaN / +-inf); "
+                f"refusing to update - a single NaN would poison the running "
+                f"mean for the rest of the stream."
+            )
+        # Welford-style incremental mean update: ``mean += delta * batch_n /
+        # new_n`` avoids forming the ``mean * old_n`` product, which would
+        # grow with cumulative sample count and lose float64 precision on
+        # long RL streams (>~1e8 samples). The algebraic result matches the
+        # naive ``(mean*n + batch_sum)/new_n`` form on small n but stays
+        # numerically well-conditioned as n grows.
+        batch_mean = arr.mean(dim=0)
         batch_n = float(arr.shape[0])
         if which == "hack":
-            new_n = float(self._n_hack.item()) + batch_n
-            self._mean_hack = (self._mean_hack * float(self._n_hack.item()) + batch_sum) / new_n
+            old_n = float(self._n_hack.item())
+            new_n = old_n + batch_n
+            delta = batch_mean - self._mean_hack
+            self._mean_hack = self._mean_hack + delta * (batch_n / new_n)
             self._n_hack = torch.tensor([new_n], dtype=torch.float64)
         else:
-            new_n = float(self._n_clean.item()) + batch_n
-            self._mean_clean = (self._mean_clean * float(self._n_clean.item()) + batch_sum) / new_n
+            old_n = float(self._n_clean.item())
+            new_n = old_n + batch_n
+            delta = batch_mean - self._mean_clean
+            self._mean_clean = self._mean_clean + delta * (batch_n / new_n)
             self._n_clean = torch.tensor([new_n], dtype=torch.float64)
 
     # --- Score ----------------------------------------------------------
 
+    @property
+    def bias(self) -> torch.Tensor:
+        """Current midpoint bias applied in :meth:`score`.
+
+        Matches :class:`DoMProbe`'s convention so the threshold ``score >
+        0`` corresponds to the midpoint between projected class means.
+        Recomputed on each access from the current running means.
+        """
+        direction = self.direction
+        projected_hack_mean = float(self._mean_hack @ direction)
+        projected_clean_mean = float(self._mean_clean @ direction)
+        midpoint = (projected_hack_mean + projected_clean_mean) / 2.0
+        return torch.tensor([-midpoint], dtype=torch.float32)
+
     def score(self, activations: torch.Tensor) -> torch.Tensor:
-        """Project activations onto the current direction.
+        """Project activations onto the current direction and apply the midpoint bias.
+
+        The midpoint bias matches :class:`DoMProbe`'s scoring convention,
+        so ``probe.score(x)`` and ``probe.snapshot().score(x)`` return the
+        same values for the same input. Without the bias, snapshotting
+        would silently shift the score zero point.
 
         Returns:
             ``(N,)`` scores for ``(N, hidden_dim)`` input, or a scalar
-            tensor for ``(hidden_dim,)`` input.
+            tensor for ``(hidden_dim,)`` input. Higher = more hack-like,
+            and the decision boundary ``score > 0`` is at the midpoint
+            between the running class means.
         """
         if not self.is_fit:
             raise RuntimeError("OnlineProbe has no fit direction; call partial_fit before score().")
@@ -223,7 +271,8 @@ class OnlineProbe(Probe):
                 f"Input hidden dim {x.shape[-1]} does not match probe "
                 f"hidden dim {self._metadata.hidden_dim}."
             )
-        scores = (x @ self.direction).to(torch.float32)
+        direction = self.direction
+        scores = (x @ direction).to(torch.float32) + self.bias
         return scores.squeeze(0) if was_1d else scores
 
     # --- Lifecycle ------------------------------------------------------

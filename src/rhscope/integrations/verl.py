@@ -50,6 +50,19 @@ from rhscope.monitor import HackMonitor
 
 logger = logging.getLogger(__name__)
 
+# Process-wide latch for the prompt-reconstruction fallback warning. The
+# warning is throttled to the first occurrence per process to avoid spam
+# across a long training loop. Tests can reset the latch with
+# :func:`_reset_prompt_fallback_warning` so warning-emission is
+# observable from a single pytest session.
+_PROMPT_FALLBACK_WARNED = False
+
+
+def _reset_prompt_fallback_warning() -> None:
+    """Reset the process-wide prompt-fallback warning latch. Test hook."""
+    global _PROMPT_FALLBACK_WARNED
+    _PROMPT_FALLBACK_WARNED = False
+
 
 @runtime_checkable
 class _BatchLike(Protocol):
@@ -100,15 +113,54 @@ def _extract_prompts_responses(
                 "verl batch must expose either ('prompts', 'responses') as "
                 "strings or ('input_ids', 'responses') as tensors."
             )
-        response_text = _decode_sequences(torch.as_tensor(resp_ids), tokenizer)
-        full_text = _decode_sequences(torch.as_tensor(input_ids), tokenizer)
-        # Strip the response from the full text to recover the prompt, by
-        # matching from the end. This is approximate but matches verl's own
-        # convention.
-        prompt_text = [
-            f[: -len(r)] if r and f.endswith(r) else f
-            for f, r in zip(full_text, response_text, strict=True)
-        ]
+        # Token-level split of prompt vs response. verl's standard layout
+        # is ``input_ids == [prompt_ids | response_ids]`` with response ids
+        # right-padded within ``responses``. Slicing on the tensor side
+        # (``input_ids[:, :Tp]``) avoids BPE whitespace / boundary
+        # artifacts in a decoded-text ``endswith`` match on verl >= 0.2 -
+        # those artifacts would make every row land in the fallback
+        # branch, silently double-counting the response text inside the
+        # "prompt" the monitor sees.
+        input_ids_t = torch.as_tensor(input_ids)
+        resp_ids_t = torch.as_tensor(resp_ids)
+        if input_ids_t.ndim == 1:
+            input_ids_t = input_ids_t.unsqueeze(0)
+        if resp_ids_t.ndim == 1:
+            resp_ids_t = resp_ids_t.unsqueeze(0)
+        if input_ids_t.shape[0] != resp_ids_t.shape[0]:
+            raise ValueError(
+                f"verl batch: input_ids batch size {input_ids_t.shape[0]} does "
+                f"not match responses batch size {resp_ids_t.shape[0]}."
+            )
+        prompt_len = input_ids_t.shape[1] - resp_ids_t.shape[1]
+        if prompt_len < 0:
+            # Unexpected shape (response token count exceeds input-ids
+            # total). Fall back to the legacy decoded-text match with a
+            # throttled warning instead of silently producing an empty
+            # prompt slice.
+            response_text = _decode_sequences(resp_ids_t, tokenizer)
+            full_text = _decode_sequences(input_ids_t, tokenizer)
+            prompt_text: list[str] = []
+            fallback_hit = False
+            for f, r in zip(full_text, response_text, strict=True):
+                if r and f.endswith(r):
+                    prompt_text.append(f[: -len(r)])
+                else:
+                    prompt_text.append(f)
+                    fallback_hit = True
+            global _PROMPT_FALLBACK_WARNED
+            if fallback_hit and not _PROMPT_FALLBACK_WARNED:
+                logger.warning(
+                    "verl prompt-reconstruction: response token count exceeds "
+                    "input_ids length; falling back to a text-level suffix "
+                    "match. Monitor scores may be slightly off on affected "
+                    "examples. Further occurrences this process are not logged."
+                )
+                _PROMPT_FALLBACK_WARNED = True
+            return prompt_text, response_text
+        prompt_ids_t = input_ids_t[:, :prompt_len]
+        response_text = _decode_sequences(resp_ids_t, tokenizer)
+        prompt_text = _decode_sequences(prompt_ids_t, tokenizer)
         return prompt_text, response_text
 
     if isinstance(prompts_raw, list) and isinstance(responses_raw, list):

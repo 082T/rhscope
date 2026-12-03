@@ -25,9 +25,7 @@ from rhscope.training.trainer import load_model_for_probing
 
 def main() -> None:
     base_model = "HuggingFaceTB/SmolLM-135M"  # smallest model that runs on CPU
-    fixture = (
-        Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "synthetic_hack.jsonl"
-    )
+    fixture = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "synthetic_hack.jsonl"
 
     print(f"[1/4] Loading base model {base_model}")
     model, tokenizer = load_model_for_probing(base_model)

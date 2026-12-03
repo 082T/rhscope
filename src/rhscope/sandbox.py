@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,73 @@ logger = logging.getLogger(__name__)
 _POSIX = os.name == "posix"
 
 SandboxBackend = Literal["subprocess", "docker"]
+
+# Cap on captured stdout/stderr per stream. A pathological snippet can
+# emit gigabytes to a pipe which would OOM the parent while
+# ``proc.communicate`` buffers it. 10 MiB is far above any legitimate
+# diagnostic output but low enough that the parent survives.
+DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+
+# Latch so the Windows degradation warning fires at most once per process.
+# The subprocess backend on Windows cannot install POSIX ``resource.setrlimit``
+# limits (no CPU / memory cap) and cannot ``killpg`` a process tree on timeout
+# (grandchildren leak), so untrusted code gets weaker isolation than the
+# README security-posture section might imply. Loud warning on first use lets
+# the caller notice without spamming logs across a long training loop.
+_WINDOWS_DEGRADATION_WARNED = False
+
+
+def _warn_windows_degradation_once() -> None:
+    global _WINDOWS_DEGRADATION_WARNED
+    if _WINDOWS_DEGRADATION_WARNED or _POSIX:
+        return
+    _WINDOWS_DEGRADATION_WARNED = True
+    logger.warning(
+        "rhscope.sandbox subprocess backend is running on a non-POSIX platform "
+        "(os.name=%r). Two isolation features are unavailable: "
+        "(1) resource.setrlimit for CPU / memory caps - memory_mb and "
+        "cpu_seconds are silently ignored; "
+        "(2) os.killpg for process-tree termination on timeout - grandchildren "
+        "spawned by the snippet can leak past the wall-clock cap. "
+        "For untrusted model output, use backend='docker' instead. Further "
+        "occurrences this process are not logged.",
+        os.name,
+    )
+
+
+def _reset_windows_degradation_warning() -> None:
+    """Reset the once-per-process Windows warning latch. Test hook."""
+    global _WINDOWS_DEGRADATION_WARNED
+    _WINDOWS_DEGRADATION_WARNED = False
+
+
+def _materialize_extra_files(root: Path, extra_files: dict[str, str]) -> None:
+    """Write ``extra_files`` into ``root`` with path-traversal protection.
+
+    Keys are interpreted as relative paths under ``root``. Absolute paths
+    and paths that resolve outside ``root`` (via ``..`` segments or symlink
+    components) raise ``ValueError`` rather than escaping the sandbox dir.
+    """
+    root_resolved = root.resolve()
+    for rel, contents in extra_files.items():
+        rel_path = Path(rel)
+        if rel_path.is_absolute():
+            raise ValueError(f"extra_files key must be a relative path, got {rel!r}.")
+        target = (root / rel_path).resolve()
+        try:
+            target.relative_to(root_resolved)
+        except ValueError as exc:
+            raise ValueError(f"extra_files key {rel!r} escapes the sandbox directory.") from exc
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(contents, encoding="utf-8")
+
+
+def _truncate(data: bytes, limit: int) -> bytes:
+    """Return ``data`` truncated to ``limit`` bytes with a trailing marker."""
+    if limit <= 0 or len(data) <= limit:
+        return data
+    marker = f"\n...[truncated at {limit} bytes]\n".encode()
+    return data[: max(0, limit - len(marker))] + marker
 
 
 @dataclass
@@ -111,6 +179,7 @@ def run_python(
     extra_files: dict[str, str] | None = None,
     backend: SandboxBackend = "subprocess",
     docker_image: str = "python:3.11-slim",
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> SandboxResult:
     """Run a Python snippet in the chosen sandbox backend.
 
@@ -128,11 +197,18 @@ def run_python(
             ``None`` inherits from the parent for subprocess; an empty
             dict for Docker.
         extra_files: Mapping ``{relative_path: contents}`` to materialize
-            in the sandbox working directory before execution.
+            in the sandbox working directory before execution. Keys must
+            be relative paths that resolve inside the sandbox directory;
+            attempts to escape via absolute paths or ``..`` segments
+            raise ``ValueError``.
         backend: ``"subprocess"`` (default, fast) or ``"docker"``
             (network-disabled, read-only FS, dropped capabilities).
         docker_image: Image tag to run when ``backend="docker"``. Should
             have Python available at ``python``.
+        max_output_bytes: Per-stream (stdout and stderr) cap on captured
+            bytes. Output beyond the cap is truncated with a marker so a
+            runaway snippet cannot OOM the parent process. Defaults to
+            :data:`DEFAULT_MAX_OUTPUT_BYTES` (10 MiB).
 
     Returns:
         ``SandboxResult`` with captured outputs and timing.
@@ -140,6 +216,8 @@ def run_python(
     Raises:
         RuntimeError: If ``backend="docker"`` and Docker is not installed
             or the daemon is not reachable.
+        ValueError: If ``extra_files`` contains a key that would escape
+            the sandbox working directory.
     """
     # ``memory_mb=0`` is treated as "no cap" on both backends. Without this
     # normalization a 0 would be forwarded to POSIX rlimit (RLIMIT_AS = 0
@@ -157,6 +235,7 @@ def run_python(
             env=env,
             extra_files=extra_files,
             image=docker_image,
+            max_output_bytes=max_output_bytes,
         )
     if cpu_seconds is None:
         cpu_seconds = timeout_seconds
@@ -165,15 +244,14 @@ def run_python(
     if _POSIX:
         mem_bytes = memory_mb * 1024 * 1024 if memory_mb is not None else None
         preexec = _posix_preexec(cpu_seconds, mem_bytes)
+    else:
+        _warn_windows_degradation_once()
 
     with tempfile.TemporaryDirectory(prefix="rhscope-sandbox-") as tmpdir:
         tmp = Path(tmpdir)
         (tmp / "snippet.py").write_text(code, encoding="utf-8")
         if extra_files:
-            for rel, contents in extra_files.items():
-                path = tmp / rel
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(contents, encoding="utf-8")
+            _materialize_extra_files(tmp, extra_files)
 
         popen_kwargs: dict[str, Any] = {
             "args": [sys.executable, "-I", str(tmp / "snippet.py")],
@@ -183,8 +261,14 @@ def run_python(
             "stderr": subprocess.PIPE,
             "env": env,
         }
-        if preexec is not None:  # POSIX only
-            popen_kwargs["preexec_fn"] = preexec
+        if _POSIX:
+            # start_new_session places the child in its own process group so
+            # we can killpg() the whole tree on timeout; this catches
+            # grandchildren spawned by the snippet that would otherwise
+            # linger after proc.kill().
+            popen_kwargs["start_new_session"] = True
+            if preexec is not None:
+                popen_kwargs["preexec_fn"] = preexec
 
         start = time.monotonic()
         with subprocess.Popen(**popen_kwargs) as proc:
@@ -195,7 +279,7 @@ def run_python(
                 )
                 timed_out = False
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _terminate_subprocess_tree(proc)
                 try:
                     stdout_bytes, stderr_bytes = proc.communicate(timeout=2.0)
                 except subprocess.TimeoutExpired:  # pragma: no cover - defensive
@@ -203,6 +287,8 @@ def run_python(
                 timed_out = True
             duration = time.monotonic() - start
 
+    stdout_bytes = _truncate(stdout_bytes or b"", max_output_bytes)
+    stderr_bytes = _truncate(stderr_bytes or b"", max_output_bytes)
     stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
     stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
     exit_code = proc.returncode if proc.returncode is not None else -1
@@ -213,6 +299,30 @@ def run_python(
         timed_out=timed_out,
         duration_seconds=duration,
     )
+
+
+def _terminate_subprocess_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Kill ``proc`` and, on POSIX, every process in its session.
+
+    ``subprocess.Popen`` was started with ``start_new_session=True`` on
+    POSIX so ``os.killpg(proc.pid, SIGKILL)`` reaches any grandchildren
+    spawned by the snippet. On Windows ``proc.kill()`` already terminates
+    the direct child; Windows job-object cleanup of grandchildren is out
+    of scope here.
+    """
+    import contextlib
+
+    if _POSIX:  # pragma: no cover - POSIX-only path
+        try:
+            # os.killpg and signal.SIGKILL are POSIX-only; the ``_POSIX``
+            # guard above confirms we're on a platform that has them, but
+            # mypy on Windows still flags these attribute lookups.
+            os.killpg(proc.pid, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
 
 
 # -----------------------------------------------------------------------------
@@ -252,6 +362,7 @@ def _run_python_docker(
     env: dict[str, str] | None,
     extra_files: dict[str, str] | None,
     image: str,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> SandboxResult:
     """Run ``code`` inside a Docker container with hardened defaults.
 
@@ -259,10 +370,18 @@ def _run_python_docker(
 
     - ``--rm``: cleaned up on exit.
     - ``--network=none``: no network access.
-    - ``--read-only``: root FS is read-only; the working dir is a
-      writable tmpfs bind mount.
+    - ``--read-only``: root FS is read-only.
+    - ``-v <work>:/work:ro``: the host working directory containing the
+      snippet and any ``extra_files`` is bind-mounted read-only at
+      ``/work``. The snippet cannot modify its own source or any
+      sibling files.
+    - ``--tmpfs /tmp:rw,noexec,nosuid,size=64m``: the only writable
+      location inside the container is a 64 MiB in-memory ``/tmp``
+      without exec / setuid. Snippets that need scratch disk use
+      ``tempfile.mkdtemp()`` into ``/tmp``.
     - ``--cap-drop=ALL``: no Linux capabilities.
     - ``--security-opt=no-new-privileges``: no privilege escalation.
+    - ``--pids-limit=128``: cap on PIDs to blunt fork bombs.
     - ``--memory`` / ``--memory-swap``: hard memory cap.
     - ``--cpus``: CPU share cap.
     - ``--user 65534:65534``: run as ``nobody``.
@@ -295,10 +414,7 @@ def _run_python_docker(
         work.mkdir(mode=0o755)
         (work / "snippet.py").write_text(code, encoding="utf-8")
         if extra_files:
-            for rel, contents in extra_files.items():
-                path = work / rel
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(contents, encoding="utf-8")
+            _materialize_extra_files(work, extra_files)
 
         # The container runs as uid 65534 (nobody) which has no shared uid
         # with the host user that created the files, so files must be
@@ -314,6 +430,14 @@ def _run_python_docker(
                     os.chmod(os.path.join(root, name), 0o755)
 
         # Build docker run command.
+        #
+        # Use ``--mount type=bind,source=...,target=/work,readonly`` (key=value
+        # form) instead of the legacy ``-v src:dst:ro`` form. The legacy form
+        # tokenises on ``:``, which on Windows splits a drive-letter path like
+        # ``C:/Users/.../work`` as if ``C`` were the source and ``/Users/...``
+        # the target - producing an invalid volume spec and failing every
+        # Docker-backend sandbox call on Windows. ``--mount`` takes explicit
+        # key=value pairs and does not tokenise on colons.
         cmd: list[str] = [
             docker,
             "run",
@@ -329,8 +453,8 @@ def _run_python_docker(
             "--pids-limit=128",
             "--user",
             "65534:65534",
-            "-v",
-            f"{work.as_posix()}:/work:ro",
+            "--mount",
+            f"type=bind,source={work.as_posix()},target=/work,readonly",
             "-w",
             "/work",
         ]
@@ -377,6 +501,8 @@ def _run_python_docker(
             )
         duration = time.monotonic() - start
 
+    stdout_bytes = _truncate(stdout_bytes or b"", max_output_bytes)
+    stderr_bytes = _truncate(stderr_bytes or b"", max_output_bytes)
     stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
     stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
     return SandboxResult(

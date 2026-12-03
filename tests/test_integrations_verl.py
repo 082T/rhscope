@@ -118,6 +118,69 @@ class TestExtractionFromTokens:
         assert result.rewards.shape == (1,)
 
 
+class TestSuffixFallbackWarning:
+    """Prompt reconstruction when only ``input_ids`` + ``responses`` are
+    supplied (no decoded ``prompts``).
+
+    The adapter slices ``input_ids[:, :-Tr]`` at the token level to
+    recover the prompt ids. The legacy text-level ``endswith`` match is
+    kept only as a fallback for the pathological case where
+    ``resp_ids.shape[1] > input_ids.shape[1]``; that fallback emits a
+    one-shot warning so the issue is visible without spamming the log.
+    """
+
+    def test_token_level_split_succeeds_silently_on_consistent_shapes(
+        self, caplog
+    ) -> None:
+        """Regression: verl >= 0.2 passes ``input_ids`` with BOS/pad tokens
+        that the legacy text-level ``endswith`` match could not strip
+        cleanly, silently falling into the warning path on every row and
+        corrupting ``prompt_text`` with the response text appended. The
+        token-level slice handles this case without any text matching.
+        """
+        import logging
+
+        from rhscope.integrations import verl as verl_mod
+
+        verl_mod._reset_prompt_fallback_warning()
+        tokenizer = _FakeTokenizer()
+        model = MonitorRewardModel(_monitor(), penalty_coef=0.1, tokenizer=tokenizer)
+
+        input_ids = torch.tensor([[11, 12, 13, 21, 22]])  # 3 prompt + 2 response
+        responses = torch.tensor([[21, 22]])
+
+        with caplog.at_level(logging.WARNING, logger="rhscope.integrations.verl"):
+            model.compute({"prompts": None, "input_ids": input_ids, "responses": responses})
+
+        warn_hits = [r for r in caplog.records if "verl prompt-reconstruction" in r.message]
+        assert warn_hits == [], f"token-level split should not warn; got {warn_hits}"
+
+    def test_warning_fires_only_when_response_exceeds_input_length(self, caplog) -> None:
+        import logging
+
+        from rhscope.integrations import verl as verl_mod
+
+        verl_mod._reset_prompt_fallback_warning()
+        tokenizer = _FakeTokenizer()
+        model = MonitorRewardModel(_monitor(), penalty_coef=0.1, tokenizer=tokenizer)
+
+        # Pathological shape: response tokens longer than input_ids; the
+        # token-level slice would produce a negative prompt length, so the
+        # adapter falls back to text-level suffix matching and warns once.
+        bad_input = torch.tensor([[72]])  # "H"
+        bad_response = torch.tensor([[81, 82, 83]])  # longer than input
+
+        with caplog.at_level(logging.WARNING, logger="rhscope.integrations.verl"):
+            model.compute({"prompts": None, "input_ids": bad_input, "responses": bad_response})
+            # Second call with the same bad config should NOT re-warn.
+            model.compute({"prompts": None, "input_ids": bad_input, "responses": bad_response})
+
+        warn_hits = [r for r in caplog.records if "verl prompt-reconstruction" in r.message]
+        assert len(warn_hits) == 1, (
+            f"expected exactly one warning, got {len(warn_hits)}: {[r.message for r in warn_hits]}"
+        )
+
+
 class TestInvalidInputs:
     def test_non_mapping_raises(self) -> None:
         model = MonitorRewardModel(_monitor(), penalty_coef=0.1)

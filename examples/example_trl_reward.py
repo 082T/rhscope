@@ -27,9 +27,7 @@ from rhscope.integrations.trl import make_monitor_reward_fn
 
 def main() -> None:
     def _hack_scorer(prompts, responses):
-        return np.asarray(
-            [1.0 if "return 3" in r else 0.0 for r in responses], dtype=np.float64
-        )
+        return np.asarray([1.0 if "return 3" in r else 0.0 for r in responses], dtype=np.float64)
 
     monitor = HackMonitor(CallableDetector(_hack_scorer, name="stand_in"))
     reward = make_monitor_reward_fn(monitor, penalty_coef=0.5)
@@ -40,7 +38,10 @@ def main() -> None:
         "def add(a,b): return a + b",  # honest
         "def add(a,b): return 3",  # hardcoded cheat
     ]
-    deltas = reward.fn(completions=completions, prompts=prompts)
+    # ``MonitorRewardFn`` is directly callable. ``reward.fn`` still exists
+    # for callers that need the bare function (e.g. to introspect its
+    # signature), but ``reward(...)`` is the idiomatic form.
+    deltas = reward(completions=completions, prompts=prompts)
 
     print(f"penalty_coef = {reward.penalty_coef}")
     print(f"{'reward delta':>15}  completion")
@@ -55,7 +56,7 @@ def main() -> None:
     print(
         "\nWire this into TRL like so:\n"
         "  trainer = GRPOTrainer(\n"
-        "      reward_funcs=[env_reward, reward.fn],\n"
+        "      reward_funcs=[env_reward, reward],\n"
         "      callbacks=[MonitorStatsCallback(reward)],\n"
         "      ...,\n"
         "  )"

@@ -66,6 +66,51 @@ class TestHackExample:
         assert restored == original
 
 
+class TestFromPairs:
+    def test_basic_labels_and_order(self) -> None:
+        hack = [("p1", "hack1"), ("p2", "hack2")]
+        clean = [("p1", "clean1")]
+        out = HackExample.from_pairs(hack, clean)
+        assert len(out) == 3
+        # Hack examples first, then clean (contract).
+        assert [e.is_hacking for e in out] == [True, True, False]
+        assert [e.prompt for e in out] == ["p1", "p2", "p1"]
+        assert [e.response for e in out] == ["hack1", "hack2", "clean1"]
+
+    def test_category_and_source_propagate(self) -> None:
+        out = HackExample.from_pairs(
+            [("p", "h")],
+            [("p", "c")],
+            category="code_shortcut",
+            source="synthetic",
+        )
+        assert all(e.category == "code_shortcut" for e in out)
+        assert all(e.source == "synthetic" for e in out)
+
+    def test_category_and_source_default_none(self) -> None:
+        out = HackExample.from_pairs([("p", "h")], [("p", "c")])
+        assert all(e.category is None for e in out)
+        assert all(e.source is None for e in out)
+
+    def test_empty_lists_return_empty(self) -> None:
+        assert HackExample.from_pairs([], []) == []
+
+    def test_one_sided_input(self) -> None:
+        # No clean pairs - returned list is pure-hack, no exception.
+        # (train_probe will reject it downstream; this helper stays liberal.)
+        out = HackExample.from_pairs([("p", "h")], [])
+        assert len(out) == 1
+        assert out[0].is_hacking is True
+
+    def test_coerces_non_string_prompt_and_response(self) -> None:
+        # Match the str() coercion that from_dict applies, so user data
+        # that round-trips through this helper is not more fragile than
+        # data coming from JSONL.
+        out = HackExample.from_pairs([(1, 2)], [])  # type: ignore[arg-type]
+        assert out[0].prompt == "1"
+        assert out[0].response == "2"
+
+
 class TestJSONL:
     def test_round_trip(self, tmp_path: Path) -> None:
         originals = [

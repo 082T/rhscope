@@ -82,6 +82,19 @@ class TestPartialFit:
         with pytest.raises(ValueError, match="hidden dim"):
             probe.partial_fit(np.zeros((2, 3)), None)
 
+    def test_nan_input_rejected(self) -> None:
+        """A NaN row poisons the running mean permanently; reject at
+        the ingest boundary so the caller sees the bad batch, not a
+        silently-corrupted snapshot an hour later.
+        """
+        probe = OnlineProbe.empty(base_model="f", hidden_dim=4)
+        bad = np.ones((3, 4))
+        bad[1, 2] = np.nan
+        with pytest.raises(ValueError, match="non-finite"):
+            probe.partial_fit(bad, None)
+        # Running state must be untouched by a rejected batch.
+        assert probe.n_hack == 0
+
 
 class TestFit:
     def test_fit_resets_then_partial_fits(self) -> None:
@@ -183,6 +196,68 @@ class TestSnapshot:
     def test_snapshot_before_fit_raises(self) -> None:
         with pytest.raises(RuntimeError, match="unfit"):
             _probe().snapshot()
+
+    def test_snapshot_extras_round_trip_through_typed_schema(self) -> None:
+        """Regression: snapshot injects ``online_snapshot=True`` into
+        ``metadata.extra``; the resulting DoM probe must still validate
+        against :class:`DoMExtras` (which forbids unknown keys).
+        """
+        probe = _probe(hidden_dim=4)
+        probe.partial_fit(
+            np.ones((5, 4)) + np.eye(4)[0],
+            np.zeros((5, 4)) - np.eye(4)[0],
+        )
+        snapshot = probe.snapshot()
+        extras = snapshot.extras()
+        assert extras.online_snapshot is True
+        assert extras.whiten is False
+
+
+class TestSnapshotScoreConsistency:
+    """Regression tests for the Round 2 fix that aligned OnlineProbe.score
+    with OnlineProbe.snapshot().score via a shared midpoint bias.
+    """
+
+    def test_online_and_snapshot_produce_identical_scores(self) -> None:
+        rng = np.random.default_rng(42)
+        hack = rng.standard_normal((20, 8)) + 3.0 * np.eye(8)[0]
+        clean = rng.standard_normal((20, 8)) - 3.0 * np.eye(8)[0]
+        probe = _probe(hidden_dim=8)
+        probe.partial_fit(hack, clean)
+        snap = probe.snapshot()
+
+        new_inputs = torch.from_numpy(rng.standard_normal((5, 8)) + 2.0 * np.eye(8)[0]).to(
+            torch.float32
+        )
+        online_scores = probe.score(new_inputs).numpy()
+        snapshot_scores = snap.score(new_inputs).numpy()
+
+        np.testing.assert_allclose(online_scores, snapshot_scores, rtol=1e-5, atol=1e-5)
+
+    def test_midpoint_bias_zeros_at_class_midpoint(self) -> None:
+        """Projection of the midpoint of class means should score ~0 via the bias."""
+        probe = _probe(hidden_dim=8)
+        hack = np.ones((10, 8)) * 2.0
+        clean = np.ones((10, 8)) * -2.0
+        probe.partial_fit(hack, clean)
+        midpoint = torch.zeros(8, dtype=torch.float32)
+        score = probe.score(midpoint).item()
+        assert abs(score) < 1e-4
+
+    def test_1d_input_matches_snapshot(self) -> None:
+        """Snapshot parity must hold for 1-D input as well as 2-D batch - a
+        bug in the ``squeeze`` branch of either path would slip the 2-D test."""
+        rng = np.random.default_rng(7)
+        hack = rng.standard_normal((15, 8)) + 3.0 * np.eye(8)[0]
+        clean = rng.standard_normal((15, 8)) - 3.0 * np.eye(8)[0]
+        probe = _probe(hidden_dim=8)
+        probe.partial_fit(hack, clean)
+        snap = probe.snapshot()
+
+        one_d = torch.from_numpy(rng.standard_normal(8)).to(torch.float32)
+        online_score = probe.score(one_d).item()
+        snapshot_score = snap.score(one_d).item()
+        assert online_score == pytest.approx(snapshot_score, abs=1e-5)
 
 
 class TestPersistence:

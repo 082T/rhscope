@@ -28,10 +28,14 @@ Explicit non-goals:
 6. **Reward-model forensics.** rhscope evaluates the *policy*, not the
    reward model that produced the signal being gamed.
 7. **Multimodal probes.** Text-only.
-8. **Non-TRL training backends.** The TRL integration uses TRL's native
-   "sum of reward functions" surface, which most frameworks have an
-   equivalent of, so the pattern will port - but the adapters themselves
-   are TRL-only today.
+8. **TRL and verl are the shipped backends.** First-class adapters
+   live under `rhscope.integrations.trl` and `rhscope.integrations.verl`
+   (see the dedicated [`verl_recipe`](verl_recipe.md) walkthrough).
+   Other RLHF stacks need a thin adapter over
+   {class}`~rhscope.integrations.base.MonitorPenaltyAdapter` - the
+   primitive is backend-agnostic by design; the published recipes are
+   not. Additional recipe pages (OpenRLHF, NeMo-RL) are on the
+   [roadmap](roadmap.md#10).
 
 ## Known failure modes of the detection signal
 
@@ -120,6 +124,62 @@ and this is not a formal security guarantee.
 `push_probe_to_hub` expects your Hub token to be present in the environment
 (`HF_TOKEN`) or your `huggingface-cli login` cache. Never pass tokens via
 command-line arguments on a shared machine - they will land in `~/.bash_history`.
+
+## Determinism and bit-reproducibility
+
+rhscope threads seeds through every place a reasonable library would:
+the train/val split (`cfg.seed` -> `random.Random(seed)`), MLPProbe weight
+init and shuffle (`torch.Generator().manual_seed(self._seed)`), bootstrap
+CI resampling (`np.random.default_rng(seed)`), and the full-process
+`set_global_seed` used by every recipe entry point. The probe artifact
+records a `training_data_hash` (SHA-256 of the labelled rows), a
+`model_fingerprint` and `tokenizer_fingerprint` in `metadata.extra`,
+plus the exact `rhscope_version` and `base_model_revision` when the user
+supplied one. Two runs with the same seed, same dataset, same torch
+version, and same hardware should produce bitwise-identical probes.
+
+**They won't on different hardware or minor-version upgrades.** Three
+sources of non-determinism rhscope does not try to hide:
+
+1. **bfloat16 and float16 are non-associative.** The CLI defaults to
+   bfloat16 (``rhscope train-probe --dtype bfloat16``). Two different
+   GPUs computing the same matmul in bf16 produce different sums; two
+   different cuDNN versions pick different kernels; tf32 on Ampere/
+   Hopper rounds mantissas aggressively. Activation values therefore
+   drift at the last few bits across environments, and the DoM / LBFGS
+   / Adam fits amplify that drift into small AUROC deltas (~0.01).
+   For bit-reproduction, use ``--dtype float32`` and expect a ~2x
+   slowdown on activation extraction.
+
+2. **torch, transformers, numpy minor versions.** rhscope pins to
+   ``>=,<major`` ranges in ``pyproject.toml`` to accept bug-fix
+   upgrades. A reinstall 6 months later resolves to new minors whose
+   SDPA kernels, tokenizer canonicalization, and bootstrap RNG
+   algorithms may have shifted. The sdist vendors ``uv.lock`` so peer
+   reviewers can replicate the exact resolved environment via
+   ``uv sync`` from the shipped lockfile.
+
+3. **CUDA / cuDNN non-determinism is opt-in.** rhscope does **not**
+   call ``torch.use_deterministic_algorithms(True)`` or set
+   ``CUBLAS_WORKSPACE_CONFIG``. Users who need bit-reproducibility
+   should wrap their training script with::
+
+       import os, torch
+       os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+       torch.use_deterministic_algorithms(True)
+       torch.backends.cudnn.deterministic = True
+       torch.backends.cudnn.benchmark = False
+
+   and accept the 2-3x slowdown. The library leaves this as a user
+   choice because most RL training runs value throughput over
+   bit-identical replay.
+
+**Practical rule of thumb**: if your downstream use cares about
+*repeatable methodology* (same probe topology, same recorded val
+AUROC within noise), rhscope's default settings are sufficient. If you
+need *bitwise reproducibility* for a paper's supplementary materials,
+use float32, pin from ``uv.lock``, and enable the determinism flags
+above.
 
 ## If you find something not on this list
 

@@ -11,6 +11,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pre-commit:
+    name: Pre-commit hooks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Runs every hook in .pre-commit-config.yaml. That config is already
+      # the source of truth for ruff + mypy + hygiene checks - CI should
+      # enforce the same set rather than duplicating them inline, so a
+      # contributor's local pre-commit run matches CI exactly.
+      - uses: pre-commit/action@v3.0.1
+
   lint:
     name: Lint (ruff + mypy)
     runs-on: ubuntu-latest
@@ -51,6 +62,8 @@ jobs:
             python-version: "3.11"
           - os: ubuntu-latest
             python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
           # One shard each on macOS + Windows to catch path / filesystem /
           # tempfile drift without tripling CI time.
           - os: macos-latest
@@ -76,10 +89,85 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: hf-${{ runner.os }}-${{ hashFiles('tests/conftest.py') }}
+          # Key off pyproject.toml so the cache invalidates when datasets /
+          # transformers / HuggingFace deps move; keying off conftest.py
+          # left the cache stale indefinitely because that file rarely
+          # touches the HF surface.
+          key: hf-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
 
       - name: Run tests
-        run: uv run pytest -v --cov=rhscope --cov-report=term-missing -m "not gpu and not manual"
+        # --cov-fail-under floors coverage so a PR that quietly drops test
+        # coverage of the library is caught in CI. 85 matches the Makefile's
+        # local floor and sits a few points under the current ~88% so
+        # defensive branches (``# pragma: no cover`` lapses, Docker-only
+        # sandbox paths) don't make the gate brittle. Raise in lockstep
+        # with real coverage improvements.
+        run: uv run pytest -v --cov=rhscope --cov-report=term-missing --cov-fail-under=85 -m "not gpu and not manual"
+
+  real-model-smoke:
+    name: Real-model smoke (SmolLM-135M)
+    # Pass 2 ML audit called out that every integration test uses
+    # ``_FakeModel`` stand-ins, so a transformers release that rewrites
+    # ``output_hidden_states``' tuple contract would pass CI and break
+    # user code at runtime. These tests load the real SmolLM-135M once
+    # per session and hit every integration surface (ProbeDetector, TRL,
+    # verl, DPO, HackMonitor) plus an explicit hidden-state shape
+    # contract. Gated behind ``-m slow`` so it does not slow down the
+    # primary test matrix - this job runs them on one Linux shard.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Install project with dev + bench extras
+        run: uv sync --extra dev --extra bench
+
+      - name: Cache Hugging Face Hub (keyed off pyproject + fixture test)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-smollm-${{ hashFiles('pyproject.toml', 'tests/test_integrations_real_model.py') }}
+
+      - name: Run real-model integration smoke tests
+        run: uv run pytest -v tests/test_integrations_real_model.py -m "slow or integration"
+
+  sandbox-docker:
+    name: Sandbox integration (Linux + Docker)
+    # Docker is only installed on the Linux runners by default, and the
+    # sandbox's Docker backend plus POSIX rlimit enforcement are exactly
+    # the paths that decide whether rhscope is safe to run on untrusted
+    # model output. They need a dedicated job because the base ``test``
+    # job skips them on every OS (no Docker on CI by default; the
+    # Windows / macOS shards cannot exercise POSIX rlimit either).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Install project with dev + test extras
+        run: uv sync --extra dev --extra bench
+
+      - name: Pull docker sandbox base image
+        # Pre-pull so the first ``run_python(..., backend="docker")`` call
+        # in a test does not race against image download timing.
+        run: docker pull python:3.11-slim
+
+      - name: Run sandbox integration tests (POSIX rlimit + Docker backend)
+        run: uv run pytest -v tests/test_sandbox.py -m "integration or not integration"
 
   docs:
     name: Build docs (Sphinx)

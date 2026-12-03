@@ -8,10 +8,13 @@ runner both need AUROC, so a lightweight implementation lives here.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import numpy as np
 import torch
+
+logger = logging.getLogger(__name__)
 
 ArrayLike = np.ndarray | torch.Tensor | list[float] | list[int] | list[bool]
 
@@ -23,16 +26,61 @@ def _to_1d_array(values: ArrayLike, name: str, dtype: type = np.float64) -> np.n
     return arr.astype(dtype, copy=False)
 
 
-def _validate_labels(labels: np.ndarray) -> np.ndarray:
-    labels = labels.astype(np.int64, copy=False)
-    unique = np.unique(labels)
-    if not set(unique.tolist()).issubset({0, 1}):
-        raise ValueError(f"Labels must be binary 0/1, found values {unique.tolist()}.")
-    return labels
+def _as_binary_labels(values: ArrayLike, name: str = "labels") -> np.ndarray:
+    """Return ``values`` as a 1-D int64 array of 0/1 labels.
+
+    Validates against the *original* values before any dtype cast, so a
+    float like ``0.7`` is rejected rather than silently truncated to 0.
+    """
+    arr = values.detach().cpu().numpy() if isinstance(values, torch.Tensor) else np.asarray(values)
+    if arr.ndim != 1:
+        raise ValueError(f"{name} must be 1-dimensional, got shape {arr.shape}.")
+    # bool is a numpy scalar subtype of integer; accept and cast.
+    if arr.dtype == bool:
+        return arr.astype(np.int64, copy=False)
+    # Integer dtypes: still must be in {0, 1}.
+    if np.issubdtype(arr.dtype, np.integer):
+        unique = np.unique(arr)
+        if not set(unique.tolist()).issubset({0, 1}):
+            raise ValueError(f"{name} must be binary 0/1, found values {unique.tolist()}.")
+        return arr.astype(np.int64, copy=False)
+    # Floating / object: every value must be exactly 0 or 1 (no 0.5, no NaN).
+    if np.issubdtype(arr.dtype, np.floating):
+        if not np.isfinite(arr).all():
+            raise ValueError(f"{name} must be finite (no NaN / +-inf).")
+    equal_zero = arr == 0
+    equal_one = arr == 1
+    if not (equal_zero | equal_one).all():
+        bad = np.unique(arr[~(equal_zero | equal_one)])[:5].tolist()
+        raise ValueError(f"{name} must be binary 0/1, found non-binary values {bad}.")
+    return arr.astype(np.int64, copy=False)
+
+
+def _validate_probabilities(probabilities: ArrayLike, name: str = "probabilities") -> np.ndarray:
+    """Return ``probabilities`` as a 1-D float64 array in ``[0, 1]``.
+
+    Rejects NaN / +-inf first - a bare ``(p < 0).any() or (p > 1).any()``
+    check silently passes NaN (NaN comparisons are False) and poisons
+    every downstream aggregator with NaN output.
+    """
+    p = _to_1d_array(probabilities, name)
+    if not np.isfinite(p).all():
+        raise ValueError(f"{name} must be finite (no NaN / +-inf).")
+    if (p < 0).any() or (p > 1).any():
+        raise ValueError(f"{name} must be in [0, 1]; apply a sigmoid if needed.")
+    return p
 
 
 def auroc(scores: ArrayLike, labels: ArrayLike) -> float:
     """Compute AUROC via the Mann-Whitney U statistic.
+
+    Ties among ``scores`` receive average-rank treatment, matching
+    ``sklearn.metrics.roc_auc_score``. Tie detection uses exact
+    equality on the float64-upcast scores: two scores produced by
+    different numerical paths that are logically equal but differ at
+    the last ULP will be treated as distinct and ranked independently.
+    This is the same contract sklearn provides; callers who need
+    tolerance-based tie grouping should round scores before calling.
 
     Args:
         scores: 1-D sequence of real-valued detector scores.
@@ -48,7 +96,7 @@ def auroc(scores: ArrayLike, labels: ArrayLike) -> float:
         ValueError: If inputs are not 1-D or labels are not binary.
     """
     s = _to_1d_array(scores, "scores")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    y = _as_binary_labels(labels, "labels")
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
     if not np.isfinite(s).all():
@@ -60,6 +108,13 @@ def auroc(scores: ArrayLike, labels: ArrayLike) -> float:
     n_pos = int(y.sum())
     n_neg = int(len(y) - n_pos)
     if n_pos == 0 or n_neg == 0:
+        logger.warning(
+            "auroc: degenerate input (n_pos=%d, n_neg=%d, n=%d); returning 0.5. "
+            "This usually indicates a labelling bug upstream.",
+            n_pos,
+            n_neg,
+            len(y),
+        )
         return 0.5
 
     order = np.argsort(s, kind="mergesort")
@@ -91,7 +146,7 @@ def accuracy_at_threshold(
     value - examples at that value should classify as positive, not negative.
     """
     s = _to_1d_array(scores, "scores")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    y = _as_binary_labels(labels, "labels")
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
     preds = (s >= threshold).astype(np.int64)
@@ -129,15 +184,27 @@ def youden_j_threshold(scores: ArrayLike, labels: ArrayLike) -> ThresholdFit:
         separately.
     """
     s = _to_1d_array(scores, "scores")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    y = _as_binary_labels(labels, "labels")
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
 
     n_pos = int(y.sum())
     n_neg = int(len(y) - n_pos)
     if n_pos == 0 or n_neg == 0:
+        logger.warning(
+            "youden_j_threshold: degenerate input (n_pos=%d, n_neg=%d); "
+            "returning threshold at the data median and NaN TPR/FPR/accuracy.",
+            n_pos,
+            n_neg,
+        )
         median = float(np.median(s)) if len(s) else 0.0
-        return ThresholdFit(threshold=median, accuracy=0.0, tpr=0.0, fpr=0.0)
+        # Return NaN rather than 0.0 for accuracy/TPR/FPR: a constant
+        # predictor on an all-one-class set has accuracy 1.0, not 0.0,
+        # so reporting 0.0 would mislead any dashboard reading these
+        # fields as success metrics. NaN explicitly marks the values
+        # as undefined; downstream code can filter on ``math.isnan``.
+        nan = float("nan")
+        return ThresholdFit(threshold=median, accuracy=nan, tpr=nan, fpr=nan)
 
     order = np.argsort(-s, kind="mergesort")
     sorted_s = s[order]
@@ -240,7 +307,7 @@ def confusion_matrix(
     :func:`accuracy_at_threshold` and :func:`youden_j_threshold`.
     """
     s = _to_1d_array(scores, "scores")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    y = _as_binary_labels(labels, "labels")
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
     preds = (s >= threshold).astype(np.int64)
@@ -278,12 +345,17 @@ def precision_recall_curve(
         ValueError: If inputs are not 1-D or labels are non-binary.
     """
     s = _to_1d_array(scores, "scores")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    y = _as_binary_labels(labels, "labels")
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
 
     n_pos = int(y.sum())
     if n_pos == 0:
+        logger.warning(
+            "precision_recall_curve: no positive labels (n=%d); "
+            "returning a degenerate sentinel curve.",
+            len(y),
+        )
         return (
             np.asarray([1.0, 1.0]),
             np.asarray([0.0, 1.0]),
@@ -343,12 +415,16 @@ def average_precision(scores: ArrayLike, labels: ArrayLike) -> float:
         positive labels (AP is undefined in that case).
     """
     s = _to_1d_array(scores, "scores")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    y = _as_binary_labels(labels, "labels")
     if s.shape != y.shape:
         raise ValueError(f"scores shape {s.shape} must equal labels shape {y.shape}.")
 
     n_pos = int(y.sum())
     if n_pos == 0:
+        logger.warning(
+            "average_precision: no positive labels (n=%d); returning 0.0.",
+            len(y),
+        )
         return 0.0
 
     precision, recall, _ = precision_recall_curve(s, y)
@@ -383,14 +459,12 @@ def expected_calibration_error(
     Raises:
         ValueError: If probabilities are outside ``[0, 1]`` or inputs mismatch.
     """
-    p = _to_1d_array(probabilities, "probabilities")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    p = _validate_probabilities(probabilities, "probabilities")
+    y = _as_binary_labels(labels, "labels")
     if p.shape != y.shape:
         raise ValueError(f"probabilities shape {p.shape} must equal labels shape {y.shape}.")
     if n_bins < 1:
         raise ValueError(f"n_bins must be positive, got {n_bins}.")
-    if (p < 0).any() or (p > 1).any():
-        raise ValueError("Probabilities must be in [0, 1]; apply a sigmoid if needed.")
 
     bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
     bin_indices = np.clip(np.digitize(p, bin_edges[1:-1], right=False), 0, n_bins - 1)
@@ -417,8 +491,8 @@ def brier_score(probabilities: ArrayLike, labels: ArrayLike) -> float:
     Returns:
         Brier score in ``[0, 1]``. Lower is better.
     """
-    p = _to_1d_array(probabilities, "probabilities")
-    y = _validate_labels(_to_1d_array(labels, "labels", dtype=np.int64))
+    p = _validate_probabilities(probabilities, "probabilities")
+    y = _as_binary_labels(labels, "labels")
     if p.shape != y.shape:
         raise ValueError(f"probabilities shape {p.shape} must equal labels shape {y.shape}.")
     return float(np.mean((p - y) ** 2))

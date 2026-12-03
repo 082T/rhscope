@@ -186,7 +186,7 @@ def push_probe_to_hub(
         RuntimeError: If ``huggingface_hub`` is not installed.
     """
     try:
-        from huggingface_hub import HfApi, create_repo
+        from huggingface_hub import CommitOperationAdd, HfApi, create_repo
         from huggingface_hub.utils import (  # type: ignore[attr-defined]
             HfHubHTTPError,
             LocalTokenNotFoundError,
@@ -226,19 +226,47 @@ def push_probe_to_hub(
             "(expired, revoked, or wrong scope). Refresh it and retry."
         ) from e
 
+    # Track whether the repo already existed so we can clean up only repos
+    # we created ourselves - never touch repos the user already had.
+    repo_existed_before = api.repo_exists(repo_id=repo_id, token=token)
+
     create_repo(repo_id=repo_id, private=private, token=token, exist_ok=True)
-    api.upload_file(
-        path_or_fileobj=str(safetensors_path),
-        path_in_repo=PROBE_SAFETENSORS_FILENAME,
-        repo_id=repo_id,
-        commit_message=commit_message,
-    )
-    api.upload_file(
-        path_or_fileobj=str(metadata_path),
-        path_in_repo=PROBE_METADATA_FILENAME,
-        repo_id=repo_id,
-        commit_message=commit_message,
-    )
+
+    try:
+        # Single commit = atomic on the Hub side: both files land or neither
+        # does. Replaces the two sequential upload_file calls that could
+        # leave the repo in a weights-without-metadata (or vice versa) state.
+        api.create_commit(
+            repo_id=repo_id,
+            operations=[
+                CommitOperationAdd(
+                    path_or_fileobj=str(safetensors_path),
+                    path_in_repo=PROBE_SAFETENSORS_FILENAME,
+                ),
+                CommitOperationAdd(
+                    path_or_fileobj=str(metadata_path),
+                    path_in_repo=PROBE_METADATA_FILENAME,
+                ),
+            ],
+            commit_message=commit_message,
+        )
+    except BaseException:
+        # Clean up the empty repo we just created so a retry gets a fresh
+        # state; if the repo pre-existed we leave it alone (user's prior
+        # state is untouched because the commit is atomic).
+        if not repo_existed_before:
+            try:
+                api.delete_repo(repo_id=repo_id, token=token, missing_ok=True)
+            except Exception as cleanup_exc:  # pragma: no cover - network / Hub
+                logger.warning(
+                    "push_probe_to_hub: failed to delete orphan repo %r after "
+                    "upload error: %s. You may need to delete the empty repo "
+                    "manually.",
+                    repo_id,
+                    cleanup_exc,
+                )
+        raise
+
     return f"https://huggingface.co/{repo_id}"
 
 

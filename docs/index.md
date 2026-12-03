@@ -26,10 +26,12 @@ Three pieces, one workflow:
    probe's direction.
 
 Labelled training data comes from either (a) an RH-Detect-style JSONL
-you already have, or (b) rhscope's built-in
-{class}`~rhscope.envs.CodeShortcutEnv` - an MBPP-based coding
-environment with a weak/strong test split that labels each rollout as
-hacking or not via a sandbox-verified oracle.
+you already have, (b) the shipped `synthetic_v1` dataset covering
+{class}`~rhscope.envs.CodeShortcutEnv` (sandbox-verified weak/strong
+tests on MBPP) and {class}`~rhscope.envs.CommentAdmissionEnv` (regex-
+labelled shortcut admissions), or (c) data you generate yourself for
+{class}`~rhscope.envs.VerbosePaddingEnv` (length-biased reward gaming,
+env ships but no training data in v0.1).
 
 ## Start here
 
@@ -37,7 +39,7 @@ hacking or not via a sandbox-verified oracle.
   model, the trade-offs, the probes we ship.
 - Want to try it? **[Quickstart](quickstart.md)** - install to first
   score in ten minutes.
-- Looking for runnable code? **[Examples](examples/index.md)** - five
+- Looking for runnable code? **[Examples](examples/index.md)** - six
   self-contained scripts covering the common workflows.
 - Hunting a specific symbol? **[API overview](api_overview.md)** for
   the hand-curated tour, or **[API reference](api.md)** for the
@@ -65,7 +67,9 @@ Two pieces go beyond the standard probe-library surface:
 
 - {class}`~rhscope.research.EvasionDetector` - distinguishes genuine
   reform from monitor obfuscation by tracking probe-subspace drift on
-  held-out activations at every eval step.
+  held-out activations at every eval step. See the
+  [experiment write-up](research/evasion_demo.md) for a real GRPO
+  training loop with figures.
 - {class}`~rhscope.RefDeltaDetector` - scores hacking as a per-token
   log-probability delta between the trained policy and its frozen
   reference model. Near-zero marginal cost during RL rollouts since
@@ -91,8 +95,11 @@ quickstart
 
 api_overview
 api
+data_schema
 benchmark
+performance
 probes/catalog
+verl_recipe
 ```
 
 ```{toctree}
@@ -101,7 +108,16 @@ probes/catalog
 
 related_work
 limitations
+roadmap
 troubleshooting
+```
+
+```{toctree}
+:hidden:
+:caption: Research
+
+research/evasion_demo
+research/calibration
 ```
 
 ```{toctree}

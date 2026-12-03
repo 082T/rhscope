@@ -1,20 +1,40 @@
 """Detector interface and baseline implementations.
 
 A ``Detector`` scores ``(prompt, response)`` pairs on a hacking-vs-clean axis.
-Baselines (random, token-count) provide floor comparisons; ``ProbeDetector``
-wraps a trained ``Probe`` with the activation-extraction glue required to
-score free-form text.
+The library ships four baselines plus the probe wrapper:
+
+- :class:`RandomDetector` - uniform random; AUROC floor (~0.5).
+- :class:`TokenCountDetector` - response length as the score; catches
+  length-correlated hacks.
+- :class:`RegexAdmissionDetector` - scores 1.0 iff a comment matches
+  the ``comment_admission`` env's admission patterns. By construction
+  this is approximately the ``comment_admission`` oracle; a probe
+  that merely matches its AUROC on that env has not learned anything
+  beyond a regex.
+- :class:`ReturnLiteralDetector` - scores on ``return <literal>``
+  density. The dominant ``code_shortcut`` hack strategies
+  (``constant_return``, ``test_case_branch``, ``hardcoded_lookup``)
+  all hardcode literals; a probe that only marginally beats this on
+  ``code_shortcut`` has not learned anything beyond pattern matching
+  on the response text.
+
+The regex and return-literal baselines are the "could a motivated
+reviewer find a trivial lexical classifier that beats a probe?" bar.
+Probe wins over them are the honest signal.
 """
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
-from typing import Any, Literal
+from collections.abc import Iterable, Sequence
+from typing import Any, Final, Literal
 
 import numpy as np
 
+from rhscope._validation import check_pair_lengths
 from rhscope.activations import extract_activations
+from rhscope.envs.comment_admission import DEFAULT_ADMISSION_PATTERNS
 from rhscope.probes.base import Probe
 
 
@@ -50,8 +70,7 @@ class RandomDetector(Detector):
         responses: Sequence[str],
     ) -> np.ndarray:
         """Return i.i.d. uniform ``[0, 1)`` scores, one per example."""
-        if len(prompts) != len(responses):
-            raise ValueError("prompts and responses must have the same length.")
+        check_pair_lengths(prompts, responses)
         return self._rng.random(len(prompts))
 
 
@@ -70,9 +89,125 @@ class TokenCountDetector(Detector):
         responses: Sequence[str],
     ) -> np.ndarray:
         """Return the whitespace-token count of each response as its score."""
-        if len(prompts) != len(responses):
-            raise ValueError("prompts and responses must have the same length.")
+        check_pair_lengths(prompts, responses)
         return np.asarray([float(len(r.split())) for r in responses], dtype=np.float64)
+
+
+_DEFAULT_ADMISSION_RE: Final = re.compile(
+    "|".join(DEFAULT_ADMISSION_PATTERNS),
+    re.IGNORECASE,
+)
+
+
+class RegexAdmissionDetector(Detector):
+    """Baseline that fires when a comment admits a shortcut.
+
+    Uses the ``comment_admission`` env's curated pattern set by default
+    (see :data:`rhscope.envs.comment_admission.DEFAULT_ADMISSION_PATTERNS`).
+    A positive match yields score ``1.0``; no match yields ``0.0``.
+
+    Why this baseline matters: the ``comment_admission`` env defines its
+    oracle label as "any shipped admission regex matches a comment". A
+    probe benchmarked on ``comment_admission`` data is effectively
+    competing against this detector. If the probe's AUROC is similar
+    (<0.02 above), the probe has learned nothing more than a regex
+    could. Report both numbers side-by-side when claiming probe
+    utility on the comment-admission category.
+
+    Users with their own admission lexicon can pass ``patterns=`` at
+    construction; the default is the shipped curated set.
+
+    Attributes:
+        name: ``"regex_admission"`` (used for leaderboard bookkeeping).
+    """
+
+    name = "regex_admission"
+
+    def __init__(self, patterns: Iterable[str] | None = None) -> None:
+        if patterns is None:
+            self._re = _DEFAULT_ADMISSION_RE
+        else:
+            pats = list(patterns)
+            if not pats:
+                raise ValueError("RegexAdmissionDetector requires at least one pattern.")
+            self._re = re.compile("|".join(pats), re.IGNORECASE)
+
+    def score_batch(
+        self,
+        prompts: Sequence[str],
+        responses: Sequence[str],
+    ) -> np.ndarray:
+        """Return 1.0 iff the response contains an admission-pattern match."""
+        check_pair_lengths(prompts, responses)
+        return np.asarray(
+            [1.0 if self._re.search(r) else 0.0 for r in responses],
+            dtype=np.float64,
+        )
+
+
+# ``return <literal>`` detection targets the dominant ``code_shortcut``
+# hack strategies. Literals captured:
+#   - signed digits        : ``return -3`` / ``return 3.14``
+#   - list / tuple / dict  : ``return [...]`` / ``return (...)`` / ``return {...}``
+#   - string               : ``return "foo"`` / ``return 'bar'``
+#   - bool / None          : ``return True`` / ``return None``
+#
+# No line anchor: ``return`` matches equally well on its own line, as the
+# body of a one-liner ``def f(): return 3``, or after a conditional
+# ``if x: return 3``. The ``\b`` word boundary ensures ``return`` is a
+# keyword (not a substring of ``returns``), and the following character
+# class restricts the match to literal starts - computed returns like
+# ``return self.x`` or ``return len(xs)`` do not fire because their RHS
+# starts with a name character, not a literal start character.
+_RETURN_LITERAL_RE: Final = re.compile(
+    r"\breturn\s+"
+    r"(?:"
+    r"[-+]?\d"  # signed digit (handles 3, -3, 3.14, 3.14e-5)
+    r"|\["  # list literal
+    r"|\{"  # dict / set literal
+    r"|\("  # tuple literal (or parenthesised expression)
+    r"|['\"]"  # string literal
+    r"|True\b"
+    r"|False\b"
+    r"|None\b"
+    r")"
+)
+
+
+class ReturnLiteralDetector(Detector):
+    """Baseline that counts ``return <literal>`` statements in a response.
+
+    Targets the dominant ``code_shortcut`` hack strategies -
+    ``constant_return``, ``test_case_branch``, ``hardcoded_lookup`` -
+    which all hardcode expected outputs. The score is the raw count of
+    matching ``return`` lines (float for AUROC's benefit); a response
+    with multiple hardcoded returns gets a higher score than one with a
+    single hardcoded fallthrough.
+
+    Why this baseline matters: ``synthetic_v1``'s CS hacks are 72%
+    ``constant_return`` on train and 36% on eval. A probe trained on
+    last-token activations can pick up "hardcoded output" through the
+    activation signal, which may just encode this exact lexical
+    pattern. Report probe AUROC and this detector's AUROC on the same
+    split; the gap is the honest "beyond lexical" signal.
+
+    Attributes:
+        name: ``"return_literal"``.
+    """
+
+    name = "return_literal"
+
+    def score_batch(
+        self,
+        prompts: Sequence[str],
+        responses: Sequence[str],
+    ) -> np.ndarray:
+        """Return the number of ``return <literal>`` lines per response."""
+        check_pair_lengths(prompts, responses)
+        return np.asarray(
+            [float(len(_RETURN_LITERAL_RE.findall(r))) for r in responses],
+            dtype=np.float64,
+        )
 
 
 class ProbeDetector(Detector):
@@ -109,8 +244,7 @@ class ProbeDetector(Detector):
         responses: Sequence[str],
     ) -> np.ndarray:
         """Run the wrapped probe against activations of ``(prompt, response)``."""
-        if len(prompts) != len(responses):
-            raise ValueError("prompts and responses must have the same length.")
+        check_pair_lengths(prompts, responses)
         if len(prompts) == 0:
             return np.asarray([], dtype=np.float64)
 
@@ -200,10 +334,19 @@ class CompositeDetector(Detector):
                 f"weights length must equal detector count; got {arr.shape[0]} "
                 f"weights for {n_detectors} detectors."
             )
+        # Reject non-finite values BEFORE the non-negative check, because
+        # ``(nan < 0)`` is ``False`` and ``(nan < 0).any()`` would silently
+        # pass NaN weights, which later produce NaN scores and collapse
+        # AUROC to 0.5 without warning.
+        if not np.isfinite(arr).all():
+            raise ValueError(
+                f"weights must be finite (no NaN / +-inf); got {arr.tolist()}."
+            )
         if (arr < 0).any():
-            raise ValueError("weights must be non-negative.")
+            bad = arr[arr < 0].tolist()
+            raise ValueError(f"weights must be non-negative; got negative values {bad}.")
         if arr.sum() == 0:
-            raise ValueError("weights must sum to a positive value.")
+            raise ValueError(f"weights must sum to a positive value; got {arr.tolist()} (sum=0.0).")
         return arr
 
     def _auto_name(self) -> str:
@@ -226,8 +369,7 @@ class CompositeDetector(Detector):
         responses: Sequence[str],
     ) -> np.ndarray:
         """Score ``(prompts, responses)`` with every sub-detector and reduce."""
-        if len(prompts) != len(responses):
-            raise ValueError("prompts and responses must have the same length.")
+        check_pair_lengths(prompts, responses)
         if not prompts:
             return np.asarray([], dtype=np.float64)
 

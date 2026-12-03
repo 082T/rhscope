@@ -10,6 +10,8 @@ Public entry points::
         CallableDetector,            # wrap any (prompts, responses) -> scores fn
         RandomDetector,              # chance-line baseline for benchmarks
         TokenCountDetector,          # length-only baseline for benchmarks
+        RegexAdmissionDetector,      # admission-regex baseline (comment_admission)
+        ReturnLiteralDetector,       # "return <literal>" baseline (code_shortcut)
         RHDetectBench,
     )
     from rhscope.bench import curate_subset, curate_grid, compare_detectors
@@ -45,6 +47,8 @@ from rhscope.bench.detectors import (
     ProbeDetector,
     RandomDetector,
     Reducer,
+    RegexAdmissionDetector,
+    ReturnLiteralDetector,
     TokenCountDetector,
 )
 from rhscope.bench.leaderboard import (
@@ -74,6 +78,8 @@ __all__ = [
     "RandomDetector",
     "Reducer",
     "RefDeltaDetector",
+    "RegexAdmissionDetector",
+    "ReturnLiteralDetector",
     "TokenCountDetector",
     "bench_to_hack_example",
     "compare_detectors",

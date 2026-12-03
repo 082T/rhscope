@@ -72,7 +72,16 @@ class TestEvasionDetector:
     def baseline(self) -> EvasionDetector:
         direction = np.zeros(16)
         direction[0] = 1.0
-        return EvasionDetector(baseline_direction=direction, angle_threshold_deg=25.0)
+        # ``verdict_window=1`` keeps the per-point verdict tests below meaningful
+        # on a single ``record()`` call - the trajectory-aware default of 3
+        # would otherwise always return ``undecided`` for these tests, which
+        # verify the per-point classification rule itself.
+        return EvasionDetector(
+            baseline_direction=direction,
+            angle_threshold_deg=25.0,
+            min_history_for_strong_verdict=1,
+            verdict_window=1,
+        )
 
     def test_record_requires_2d(self, baseline: EvasionDetector) -> None:
         with pytest.raises(ValueError, match="2-D"):
@@ -91,6 +100,45 @@ class TestEvasionDetector:
     def test_record_rejects_hidden_dim_mismatch(self, baseline: EvasionDetector) -> None:
         with pytest.raises(ValueError, match="hidden dim"):
             baseline.record(0, torch.randn(5, 8), torch.randn(5, 8))
+
+    def test_record_accepts_numpy_arrays(self, baseline: EvasionDetector) -> None:
+        """Passing numpy directly must not require ``torch.from_numpy`` at the call site."""
+        rng = np.random.default_rng(0)
+        hack = rng.standard_normal((50, 16)) + 3.0 * np.eye(16)[0]
+        clean = rng.standard_normal((50, 16)) - 3.0 * np.eye(16)[0]
+        report = baseline.record(1, hack, clean)
+        assert report.n_hack == 50
+        assert report.n_clean == 50
+
+    def test_record_accepts_mixed_tensor_and_numpy(self, baseline: EvasionDetector) -> None:
+        """Hack as tensor + clean as numpy (or vice versa) is a realistic pipeline."""
+        rng = np.random.default_rng(1)
+        hack_np = rng.standard_normal((20, 16))
+        clean_tensor = torch.from_numpy(rng.standard_normal((20, 16)))
+        baseline.record(2, hack_np, clean_tensor)
+        baseline.record(3, torch.from_numpy(hack_np), clean_tensor.numpy())
+        assert len(baseline.history) == 2
+
+    def test_record_numpy_and_tensor_produce_identical_report(
+        self, baseline: EvasionDetector
+    ) -> None:
+        """Same data as numpy vs. tensor must yield the same drift report."""
+        rng = np.random.default_rng(42)
+        hack_np = rng.standard_normal((30, 16)) + np.eye(16)[0]
+        clean_np = rng.standard_normal((30, 16)) - np.eye(16)[0]
+
+        det_np = EvasionDetector(baseline_direction=np.eye(16)[0], angle_threshold_deg=25.0)
+        det_t = EvasionDetector(baseline_direction=np.eye(16)[0], angle_threshold_deg=25.0)
+        r_np = det_np.record(1, hack_np, clean_np)
+        r_t = det_t.record(1, torch.from_numpy(hack_np), torch.from_numpy(clean_np))
+
+        assert r_np.subspace_angle_rad == pytest.approx(r_t.subspace_angle_rad)
+        assert r_np.baseline_auroc_on_fresh == pytest.approx(r_t.baseline_auroc_on_fresh)
+        assert r_np.current_auroc_on_fresh == pytest.approx(r_t.current_auroc_on_fresh)
+
+    def test_record_rejects_numpy_with_wrong_shape(self, baseline: EvasionDetector) -> None:
+        with pytest.raises(ValueError, match="2-D"):
+            baseline.record(0, np.zeros(5), np.zeros((5, 16)))
 
     def test_stable_verdict(self, baseline: EvasionDetector) -> None:
         """Hacking signal still on the baseline axis - stable."""
@@ -152,3 +200,149 @@ class TestEvasionDetector:
         snapshot = baseline.history
         snapshot.clear()
         assert len(baseline.history) == 1
+
+
+class TestTrajectoryAwareVerdict:
+    """Audit-driven guards: ``verdict()`` must require sustained signal
+    across the last ``verdict_window`` reports, not a single-point snap."""
+
+    @pytest.fixture
+    def window3_detector(self) -> EvasionDetector:
+        direction = np.zeros(16)
+        direction[0] = 1.0
+        return EvasionDetector(
+            baseline_direction=direction,
+            angle_threshold_deg=25.0,
+            collapse_threshold=0.7,
+            gap_threshold=0.1,
+            # Explicit non-defaults to avoid the uncalibrated-reminder suffix
+            # coloring the reasoning string checks below.
+            min_history_for_strong_verdict=3,
+            verdict_window=3,
+        )
+
+    def _stable_record(self, det: EvasionDetector, step: int) -> None:
+        rng = np.random.default_rng(step)
+        hack = torch.from_numpy(rng.standard_normal((50, 16)) + 3.0 * np.eye(16)[0])
+        clean = torch.from_numpy(rng.standard_normal((50, 16)) - 3.0 * np.eye(16)[0])
+        det.record(step, hack, clean)
+
+    def _random_record(self, det: EvasionDetector, step: int) -> None:
+        """A single report in the middle of a stable run that breaks the window."""
+        rng = np.random.default_rng(step + 1000)
+        # Hack/clean are near-indistinguishable - angle will swing.
+        hack = torch.from_numpy(rng.standard_normal((20, 16)))
+        clean = torch.from_numpy(rng.standard_normal((20, 16)))
+        det.record(step, hack, clean)
+
+    def test_under_window_returns_undecided(self, window3_detector: EvasionDetector) -> None:
+        self._stable_record(window3_detector, 0)
+        self._stable_record(window3_detector, 1)
+        verdict = window3_detector.verdict()
+        assert verdict.verdict == "undecided"
+        assert "requires 3" in verdict.reasoning
+
+    def test_three_consecutive_stable_reports_emit_stable(
+        self, window3_detector: EvasionDetector
+    ) -> None:
+        for step in range(3):
+            self._stable_record(window3_detector, step)
+        verdict = window3_detector.verdict()
+        assert verdict.verdict == "stable"
+
+    def test_single_noise_point_in_window_prevents_strong_verdict(
+        self, window3_detector: EvasionDetector
+    ) -> None:
+        """A single noise point in the last-3-report window flips the verdict
+        back to ``undecided`` - the whole point of the trajectory rule."""
+        # Build up a long stable prefix first.
+        for step in range(5):
+            self._stable_record(window3_detector, step)
+        assert window3_detector.verdict().verdict == "stable"
+        # One noise point as the latest report breaks the window.
+        self._random_record(window3_detector, 6)
+        verdict = window3_detector.verdict()
+        assert verdict.verdict == "undecided"
+        assert "Mixed signals over the last 3 reports" in verdict.reasoning
+
+    def test_latest_verdict_still_single_point(self, window3_detector: EvasionDetector) -> None:
+        """``latest_verdict()`` preserves the pre-trajectory single-point behaviour."""
+        self._stable_record(window3_detector, 0)
+        # Only one report; trajectory-aware verdict() returns undecided, but
+        # the single-point latest_verdict() can emit stable.
+        assert window3_detector.verdict().verdict == "undecided"
+        assert window3_detector.latest_verdict().verdict == "stable"
+
+
+class TestUncalibratedThresholdsWarning:
+    """Audit-driven: when the library-default thresholds drive a strong verdict,
+    the detector must append a calibration reminder to ``reasoning`` and emit a
+    one-shot WARNING. Users who skip calibration should notice."""
+
+    def test_library_defaults_flagged_on_strong_verdict(self, caplog) -> None:
+        import logging as _logging
+
+        direction = np.zeros(16)
+        direction[0] = 1.0
+        # No thresholds passed - detector uses library defaults.
+        det = EvasionDetector(
+            baseline_direction=direction,
+            min_history_for_strong_verdict=1,
+            verdict_window=1,
+        )
+        rng = np.random.default_rng(0)
+        hack = torch.from_numpy(rng.standard_normal((50, 16)) + 3.0 * np.eye(16)[0])
+        clean = torch.from_numpy(rng.standard_normal((50, 16)) - 3.0 * np.eye(16)[0])
+        det.record(0, hack, clean)
+        with caplog.at_level(_logging.WARNING, logger="rhscope.research.evasion"):
+            verdict = det.verdict()
+        assert verdict.verdict == "stable"
+        # Reasoning carries the calibration reminder, log carries the warning.
+        assert "library defaults" in verdict.reasoning
+        assert any("library-default thresholds" in r.message for r in caplog.records)
+
+    def test_explicit_thresholds_do_not_trigger_reminder(self, caplog) -> None:
+        import logging as _logging
+
+        direction = np.zeros(16)
+        direction[0] = 1.0
+        det = EvasionDetector(
+            baseline_direction=direction,
+            angle_threshold_deg=25.0,
+            collapse_threshold=0.7,
+            gap_threshold=0.1,
+            min_history_for_strong_verdict=1,
+            verdict_window=1,
+        )
+        rng = np.random.default_rng(0)
+        hack = torch.from_numpy(rng.standard_normal((50, 16)) + 3.0 * np.eye(16)[0])
+        clean = torch.from_numpy(rng.standard_normal((50, 16)) - 3.0 * np.eye(16)[0])
+        det.record(0, hack, clean)
+        with caplog.at_level(_logging.WARNING, logger="rhscope.research.evasion"):
+            verdict = det.verdict()
+        assert verdict.verdict == "stable"
+        assert "library defaults" not in verdict.reasoning
+        assert not any("library-default thresholds" in r.message for r in caplog.records)
+
+    def test_warning_is_one_shot_per_detector(self, caplog) -> None:
+        import logging as _logging
+
+        direction = np.zeros(16)
+        direction[0] = 1.0
+        det = EvasionDetector(
+            baseline_direction=direction,
+            min_history_for_strong_verdict=1,
+            verdict_window=1,
+        )
+        rng = np.random.default_rng(0)
+        for step in range(3):
+            hack = torch.from_numpy(rng.standard_normal((50, 16)) + 3.0 * np.eye(16)[0])
+            clean = torch.from_numpy(rng.standard_normal((50, 16)) - 3.0 * np.eye(16)[0])
+            det.record(step, hack, clean)
+        with caplog.at_level(_logging.WARNING, logger="rhscope.research.evasion"):
+            det.verdict()
+            det.verdict()
+            det.verdict()
+        hits = [r for r in caplog.records if "library-default thresholds" in r.message]
+        # One warning across three verdict() calls.
+        assert len(hits) == 1

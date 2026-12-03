@@ -61,8 +61,11 @@ class TestRunPython:
         assert result.duration_seconds >= 0.1
 
     @pytest.mark.skipif(os.name != "posix", reason="POSIX-only rlimit test")
-    def test_memory_cap_enforced(self) -> None:  # pragma: no cover - POSIX path
-        # Attempt to allocate ~1GB with a 64MB cap.
+    def test_memory_cap_enforced(self) -> None:
+        # Attempt to allocate ~1GB with a 64MB cap. The Linux CI job runs this
+        # for real; the ``# pragma: no cover`` was removed so that any coverage
+        # regression on this path shows up as an honest gap rather than being
+        # hidden by the pragma.
         code = "x = ' ' * (1024 * 1024 * 1024)\nprint('allocated')"
         result = run_python(code, memory_mb=64, timeout_seconds=5.0)
         assert not result.ok  # either MemoryError or killed
@@ -84,6 +87,76 @@ class TestRunPython:
         # where rhscope is installed into the subprocess's site-packages too.
         # It should always exit cleanly either way.
         assert result.exit_code in (0, 1)
+
+
+class TestExtraFilesHardening:
+    """``extra_files`` must not let a caller escape the sandbox directory."""
+
+    def test_rejects_absolute_path(self, tmp_path) -> None:
+        marker = tmp_path / "marker.txt"
+        with pytest.raises(ValueError, match="relative path"):
+            run_python("print('ok')", extra_files={str(marker): "bad"})
+        assert not marker.exists()
+
+    def test_rejects_parent_traversal(self, tmp_path) -> None:
+        with pytest.raises(ValueError, match="escapes the sandbox"):
+            run_python("print('ok')", extra_files={"../evil.py": "pwned"})
+
+    def test_accepts_nested_relative_path(self) -> None:
+        code = "from pathlib import Path; print(Path('a/b/c.txt').read_text())"
+        result = run_python(code, extra_files={"a/b/c.txt": "nested"})
+        assert result.ok
+        assert "nested" in result.stdout
+
+
+class TestOutputCap:
+    """Captured stdout/stderr must be bounded so runaway snippets can't OOM."""
+
+    def test_stdout_truncated_at_cap(self) -> None:
+        # Print ~2 MiB with a 256 KiB cap.
+        code = "import sys\nsys.stdout.write('A' * (2 * 1024 * 1024))\n"
+        result = run_python(code, max_output_bytes=256 * 1024)
+        assert len(result.stdout.encode("utf-8")) <= 256 * 1024
+        assert "truncated" in result.stdout
+
+    def test_short_output_untouched(self) -> None:
+        result = run_python("print('hello')", max_output_bytes=1024)
+        assert result.stdout.strip() == "hello"
+        assert "truncated" not in result.stdout
+
+
+class TestWindowsDegradationWarning:
+    """On non-POSIX hosts, the subprocess backend cannot enforce rlimits or
+    killpg the process tree. Audit-driven guard: the loss of those isolation
+    features must be reported loudly on first call, not swallowed silently."""
+
+    @pytest.mark.skipif(os.name == "posix", reason="Windows-only degradation warning")
+    def test_warning_fires_once_on_non_posix(
+        self, caplog
+    ) -> None:  # pragma: no cover - Windows-only
+        import logging as _logging
+
+        from rhscope import sandbox as sandbox_module
+
+        sandbox_module._reset_windows_degradation_warning()
+        with caplog.at_level(_logging.WARNING, logger="rhscope.sandbox"):
+            run_python("print(1)")
+            run_python("print(2)")
+        hits = [r for r in caplog.records if "non-POSIX platform" in r.message]
+        # Exactly one warning across two subprocess runs.
+        assert len(hits) == 1
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX-only: warning must NOT fire here")
+    def test_warning_silent_on_posix(self, caplog) -> None:
+        import logging as _logging
+
+        from rhscope import sandbox as sandbox_module
+
+        sandbox_module._reset_windows_degradation_warning()
+        with caplog.at_level(_logging.WARNING, logger="rhscope.sandbox"):
+            run_python("print(1)")
+        hits = [r for r in caplog.records if "non-POSIX platform" in r.message]
+        assert hits == []
 
 
 class TestDockerBackendUnavailable:

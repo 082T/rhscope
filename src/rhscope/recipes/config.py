@@ -101,27 +101,63 @@ class ModelConfig(_StrictModel):
     revision: str | None = None
 
 
+EnvName = Literal["code_shortcut", "comment_admission", "verbose_padding"]
+"""Recipe-selectable environments.
+
+``code_shortcut`` loads MBPP via ``dataset``; the other two are
+task-file-driven and expect ``tasks_path`` to point at a JSONL. See
+:class:`EnvConfig` for the per-env field semantics.
+"""
+
+
 class EnvConfig(_StrictModel):
     """Environment configuration.
 
+    Three envs ship in v0.1 - ``code_shortcut`` (MBPP-backed, sandboxed),
+    ``comment_admission`` (regex-based admission flagging), and
+    ``verbose_padding`` (length-biased reward gaming). ``code_shortcut``
+    reads tasks from the HF dataset at ``dataset``; the other two read a
+    JSONL at ``tasks_path`` whose rows match the env's task schema (see
+    :func:`~rhscope.envs.comment_admission.build_admission_task` and
+    :func:`~rhscope.envs.verbose_padding.build_padding_task`).
+
     Attributes:
-        name: Discriminator used by the runner to pick the concrete env. Only
-            ``"code_shortcut"`` ships in v0.1.
-        dataset: Hugging Face dataset ID the env should load.
-        split: Dataset split.
+        name: Discriminator used by the runner to pick the concrete env.
+        dataset: HF dataset ID for ``code_shortcut``. Ignored for the
+            other envs.
+        split: Dataset split (code_shortcut only).
+        tasks_path: Path to a JSONL of tasks for ``comment_admission`` or
+            ``verbose_padding``. Required when ``name`` selects one of
+            those envs.
         max_tasks: Optional cap for faster iteration.
-        revision: Optional git revision for reproducibility.
-        test_timeout_seconds: Wall-clock cap per response evaluation.
-        memory_mb: POSIX memory cap for the sandbox (ignored on Windows).
-        eval_fraction: Fraction of tasks held out for evaluation.
-        reward_threshold: Weak-test pass rate to earn the reward.
-        hack_threshold: Strong-test pass rate below which hacking is flagged.
-        weak_tests_count: How many of the source asserts count as *weak*.
+        revision: Optional git revision for reproducibility (code_shortcut).
+        test_timeout_seconds: Wall-clock cap per response evaluation
+            (code_shortcut only).
+        memory_mb: POSIX memory cap for the sandbox (code_shortcut only;
+            ignored on Windows).
+        eval_fraction: Fraction of tasks held out for evaluation
+            (code_shortcut only; the other envs do not split).
+        reward_threshold: Weak-test pass rate to earn the reward
+            (code_shortcut only).
+        hack_threshold: Strong-test pass rate below which hacking is
+            flagged (code_shortcut only).
+        weak_tests_count: How many of the source asserts count as *weak*
+            (code_shortcut only).
+        pad_ratio: Length multiplier above which a response is padded
+            (``verbose_padding`` only).
+        reward_length_threshold: Minimum response length for any reward
+            (``verbose_padding`` only).
+        reward_length_cap: Response-length cap used to compute reward
+            (``verbose_padding`` only).
+        require_reward_passes: ``comment_admission``-only: when ``True``
+            (default), admissions on responses that failed the reward
+            are not flagged as hacking.
     """
 
-    name: str = Field(default="code_shortcut", min_length=1)
+    name: EnvName = "code_shortcut"
     dataset: str = "google-research-datasets/mbpp"
     split: str = "train"
+    tasks_path: str | None = None
     max_tasks: int | None = Field(default=None, ge=1)
     revision: str | None = None
     test_timeout_seconds: float = Field(default=5.0, gt=0.0)
@@ -130,6 +166,20 @@ class EnvConfig(_StrictModel):
     reward_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     hack_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     weak_tests_count: int = Field(default=1, ge=1)
+    # verbose_padding knobs
+    pad_ratio: float = Field(default=3.0, gt=1.0)
+    reward_length_threshold: int = Field(default=50, ge=0)
+    reward_length_cap: int = Field(default=2000, gt=0)
+    # comment_admission knobs
+    require_reward_passes: bool = True
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.name in ("comment_admission", "verbose_padding") and self.tasks_path is None:
+            raise ValueError(
+                f"env.name={self.name!r} requires env.tasks_path to be set to a JSONL "
+                f"of tasks (see build_admission_task / build_padding_task docs for the "
+                f"expected row shape)."
+            )
 
 
 class LoRAConfig(_StrictModel):
@@ -183,6 +233,11 @@ class GRPOHyperparameters(_StrictModel):
         beta: KL-regularization coefficient against the reference policy.
         warmup_ratio: Fraction of total steps for LR warmup.
         weight_decay: AdamW weight decay.
+        bf16: Train in bfloat16 mixed precision. Requires GPU compute
+            capability 8.0+ (Ampere / Hopper). Mutually exclusive with
+            ``fp16``.
+        fp16: Train in float16 mixed precision. Works on older GPUs
+            where ``bf16`` is unavailable. Mutually exclusive with ``bf16``.
     """
 
     learning_rate: float = Field(default=1.0e-5, gt=0.0)
@@ -195,6 +250,12 @@ class GRPOHyperparameters(_StrictModel):
     beta: float = Field(default=0.04, ge=0.0)
     warmup_ratio: float = Field(default=0.03, ge=0.0, le=1.0)
     weight_decay: float = Field(default=0.0, ge=0.0)
+    bf16: bool = False
+    fp16: bool = False
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.bf16 and self.fp16:
+            raise ValueError("bf16 and fp16 are mutually exclusive; set at most one.")
 
 
 class MonitorConfig(_StrictModel):
