@@ -16,9 +16,10 @@ the SafeTensors + JSON format from ``rhscope.io``.
 
 from __future__ import annotations
 
+import inspect
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 
@@ -81,6 +82,27 @@ class Probe(ABC):
         """Read-only reference to the probe's metadata."""
         return self._metadata
 
+    def extras(self) -> Any:
+        """Return ``metadata.extra`` as a typed, validated sub-model.
+
+        Dispatches to :func:`rhscope.probes.extras.validate_probe_extras`
+        using ``self.probe_type``. Raises
+        :class:`pydantic.ValidationError` if the extras dict contains
+        unknown keys or out-of-range values - usually a sign that a
+        saved probe was produced by a different library version with a
+        different ``extra`` schema.
+
+        Returns:
+            The matching per-probe sub-model (``DoMExtras``,
+            ``LogisticExtras``, …). Access typed fields directly:
+            ``probe.extras().whiten``. The raw dict is still available
+            via ``probe.metadata.extra`` for callers that want the
+            schema-free view.
+        """
+        from rhscope.probes.extras import validate_probe_extras
+
+        return validate_probe_extras(self.probe_type, dict(self._metadata.extra))
+
     @abstractmethod
     def fit(
         self,
@@ -130,6 +152,73 @@ class Probe(ABC):
         ``_load_state_dict``. Default implementations usually just call the
         regular constructor.
         """
+
+    @classmethod
+    def from_kwargs(cls, metadata: ProbeMetadata, **kwargs: Any) -> Probe:
+        """Construct a probe, auto-filtering ``kwargs`` to this class's ``__init__``.
+
+        This is the entry point the training harness and the CLI use to
+        dispatch over ``probe_type`` without a hand-rolled switch in
+        every caller. Callers pass a single merged kwarg bag (e.g.
+        ``{"whiten": True, "l2": 0.5, "hidden_size": 128}``) and each
+        probe class picks up only the kwargs its constructor accepts;
+        extras are silently dropped so the same bag works for any
+        registered probe type.
+
+        Subclasses only need to override this when their constructor
+        signature does *not* already accept the kwargs they want to
+        tune - typically never. The default keeps the "write a probe
+        subclass, drop it in, train it" extension story one step.
+
+        Args:
+            metadata: The ``ProbeMetadata`` to attach to the instance.
+            **kwargs: A loose bag of probe-type-specific tunables.
+
+        Returns:
+            A fully constructed (unfit) probe.
+        """
+        sig = inspect.signature(cls.__init__)
+        accepted = {
+            name
+            for name, p in sig.parameters.items()
+            if name != "self" and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+        }
+        filtered = {k: v for k, v in kwargs.items() if k in accepted}
+        return cls(metadata=metadata, **filtered)
+
+    def with_metadata(self, metadata: ProbeMetadata) -> Probe:
+        """Return a new probe with replaced metadata, same learned state.
+
+        Useful for the training pipeline's Finalize stage: the probe
+        is fit against a *provisional* metadata (no data hash, no final
+        ``val_auroc``) and then re-minted against the authoritative
+        metadata once selection has happened. The alternative -
+        patching ``self._metadata`` in place after the fit - is a
+        private-attr poke that the public API should not require.
+
+        Round-trips through the same ``_construct`` + ``_load_state_dict``
+        path :meth:`load` uses, so no bespoke copy logic is needed.
+
+        Args:
+            metadata: The new metadata to attach. ``probe_type`` must
+                match the current instance's ``probe_type``.
+
+        Returns:
+            A new probe of the same concrete class, with ``metadata``
+            replaced and ``state_dict`` carried over.
+
+        Raises:
+            ValueError: If ``metadata.probe_type`` does not match
+                ``self.probe_type``.
+        """
+        if metadata.probe_type != self.probe_type:
+            raise ValueError(
+                f"Cannot attach {metadata.probe_type!r}-typed metadata to "
+                f"a {self.probe_type!r} probe."
+            )
+        new = type(self)._construct(metadata)
+        new._load_state_dict(self.state_dict())
+        return new
 
     # --- Serialization --------------------------------------------------------
 

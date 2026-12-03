@@ -35,6 +35,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from rhscope._validation import check_pair_lengths
 from rhscope.metadata import PoolingStrategy
 from rhscope.probes.base import Probe
 
@@ -64,12 +65,19 @@ class TokenScoreResult:
     argmax_token: np.ndarray
 
 
-def _ensure_pad_token(tokenizer: Any) -> str | None:
-    """Temporarily pad with eos if no pad token; return the original value."""
+def _ensure_pad_token(tokenizer: Any) -> tuple[str | None, bool]:
+    """Temporarily set pad=eos if no pad token.
+
+    Returns ``(saved_pad_token, did_mutate)`` so the caller can decide
+    whether to restore the original value. If the tokenizer already had
+    a pad token, the returned ``did_mutate`` is ``False`` and no change
+    was made.
+    """
     saved: str | None = tokenizer.pad_token
     if tokenizer.pad_token is None and tokenizer.eos_token is not None:
         tokenizer.pad_token = tokenizer.eos_token
-    return saved
+        return saved, True
+    return saved, False
 
 
 def extract_token_activations(
@@ -103,11 +111,10 @@ def extract_token_activations(
     Returns:
         One ``(T, hidden_dim)`` float32 tensor per example on CPU.
     """
-    if len(prompts) != len(responses):
-        raise ValueError("prompts and responses must have the same length.")
+    check_pair_lengths(prompts, responses)
 
     model_device = device if device is not None else next(model.parameters()).device
-    saved_pad = _ensure_pad_token(tokenizer)
+    saved_pad, pad_was_mutated = _ensure_pad_token(tokenizer)
     pad_id = int(getattr(tokenizer, "pad_token_id", None) or 0)
 
     # Tokenize prompt and response separately, then concatenate token ids.
@@ -170,9 +177,8 @@ def extract_token_activations(
                 else:
                     result[global_idx] = hidden_cpu[batch_pos, r_start:r_end]
     finally:
-        if saved_pad is None and tokenizer.pad_token == tokenizer.eos_token:
-            # Leaving pad=eos is safer than reverting to None mid-pipeline.
-            pass
+        if pad_was_mutated:
+            tokenizer.pad_token = saved_pad
 
     out: list[torch.Tensor] = []
     for r in result:

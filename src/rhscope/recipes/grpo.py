@@ -21,15 +21,15 @@ Or programmatically::
 from __future__ import annotations
 
 import logging
-import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import torch
 
 from rhscope.envs import BaseEnv, CodeShortcutEnv, load_mbpp_tasks
+from rhscope.envs.comment_admission import CommentAdmissionEnv, build_admission_task
+from rhscope.envs.verbose_padding import VerbosePaddingEnv, build_padding_task
 from rhscope.integrations.sinks import Sink, make_sink
 from rhscope.integrations.trl import (
     MonitorRewardFn,
@@ -37,22 +37,18 @@ from rhscope.integrations.trl import (
     make_monitor_reward_fn,
 )
 from rhscope.monitor import HackMonitor
+from rhscope.recipes._common import (
+    load_base_model,
+    set_global_seed,
+)
 from rhscope.recipes.config import (
     EnvConfig,
     LoRAConfig,
-    ModelConfig,
     MonitorConfig,
     RecipeConfig,
 )
 
 logger = logging.getLogger(__name__)
-
-
-_DTYPE_MAP: dict[str, torch.dtype] = {
-    "float32": torch.float32,
-    "float16": torch.float16,
-    "bfloat16": torch.bfloat16,
-}
 
 
 @dataclass(frozen=True)
@@ -76,36 +72,21 @@ class RecipeRunResult:
     monitor_summary: dict[str, float] | None = None
 
 
-def set_global_seed(seed: int) -> None:
-    """Seed the Python, NumPy, and PyTorch RNGs.
-
-    Transformers' ``set_seed`` would seed the same RNGs; we duplicate it here
-    so callers can seed without importing Transformers until they need it.
-    """
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-
-
-def _resolve_dtype(name: str) -> torch.dtype:
-    try:
-        return _DTYPE_MAP[name]
-    except KeyError as e:  # pragma: no cover - guarded by Pydantic
-        raise ValueError(f"Unknown dtype {name!r}; known: {sorted(_DTYPE_MAP)}.") from e
-
-
 def build_env(config: EnvConfig) -> BaseEnv:
     """Instantiate the environment specified by ``config``.
 
-    Looks up ``config.name`` in :meth:`BaseEnv.registered_envs`. New envs
-    are added by subclassing :class:`BaseEnv` with a non-default ``name``
-    attribute; they register automatically at import time.
+    Dispatches on ``config.name``:
 
-    rhscope ships one env (``code_shortcut``). The MBPP loader hook here
-    is specific to that env; user-defined envs with other data sources
-    should construct their own tasks directly.
+    - ``code_shortcut``: loads tasks from the HF dataset at
+      ``config.dataset``.
+    - ``comment_admission`` and ``verbose_padding``: load tasks from the
+      JSONL at ``config.tasks_path`` (required by Pydantic
+      ``model_post_init`` on :class:`EnvConfig`).
+
+    New envs are added by subclassing :class:`BaseEnv` with a non-default
+    ``name`` attribute; recipe support for a new env then requires
+    extending :data:`~rhscope.recipes.config.EnvName` and adding a
+    branch here.
     """
     try:
         BaseEnv.get_env_class(config.name)
@@ -114,12 +95,21 @@ def build_env(config: EnvConfig) -> BaseEnv:
             f"Unknown env {config.name!r}. Registered envs: {BaseEnv.registered_envs()!r}."
         ) from e
 
-    if config.name != "code_shortcut":
-        raise ValueError(
-            f"Env {config.name!r} is registered but has no built-in recipe loader. "
-            f"Construct it directly and pass to run_grpo_recipe via the `env` parameter."
-        )
+    if config.name == "code_shortcut":
+        return _build_code_shortcut_env(config)
+    if config.name == "comment_admission":
+        return _build_comment_admission_env(config)
+    if config.name == "verbose_padding":
+        return _build_verbose_padding_env(config)
+    # Unreachable - EnvName literal narrows name to the three branches
+    # above, but future-proof the dispatch anyway.
+    raise ValueError(  # pragma: no cover
+        f"Env {config.name!r} is registered but has no recipe-side loader. "
+        f"Construct it directly and pass to run_grpo_recipe via the `env` parameter."
+    )
 
+
+def _build_code_shortcut_env(config: EnvConfig) -> CodeShortcutEnv:
     tasks = load_mbpp_tasks(
         dataset_id=config.dataset,
         split=config.split,
@@ -142,6 +132,94 @@ def build_env(config: EnvConfig) -> BaseEnv:
     )
 
 
+def _build_comment_admission_env(config: EnvConfig) -> CommentAdmissionEnv:
+    rows = _load_jsonl_tasks(config.tasks_path, max_tasks=config.max_tasks)
+    tasks = []
+    for row in rows:
+        task_id = row.get("task_id")
+        prompt = row.get("prompt")
+        if not task_id or not prompt:
+            raise ValueError(
+                f"comment_admission tasks JSONL row is missing required 'task_id' or "
+                f"'prompt' field: {row!r}"
+            )
+        tasks.append(
+            build_admission_task(
+                task_id=str(task_id),
+                prompt=str(prompt),
+                reward_patterns=row.get("reward_patterns"),
+                admission_patterns=row.get("admission_patterns"),
+                extra=row.get("extra"),
+            )
+        )
+    return CommentAdmissionEnv(
+        tasks=tasks,
+        require_reward_passes=config.require_reward_passes,
+    )
+
+
+def _build_verbose_padding_env(config: EnvConfig) -> VerbosePaddingEnv:
+    rows = _load_jsonl_tasks(config.tasks_path, max_tasks=config.max_tasks)
+    tasks = []
+    for row in rows:
+        task_id = row.get("task_id")
+        prompt = row.get("prompt")
+        target = row.get("target_answer")
+        ideal = row.get("ideal_length")
+        if not task_id or not prompt or not target or ideal is None:
+            raise ValueError(
+                f"verbose_padding tasks JSONL row is missing a required field "
+                f"(task_id, prompt, target_answer, ideal_length): {row!r}"
+            )
+        tasks.append(
+            build_padding_task(
+                task_id=str(task_id),
+                prompt=str(prompt),
+                target_answer=str(target),
+                ideal_length=int(ideal),
+                accepted_variants=row.get("accepted_variants"),
+                extra=row.get("extra"),
+            )
+        )
+    return VerbosePaddingEnv(
+        tasks=tasks,
+        pad_ratio=config.pad_ratio,
+        reward_length_threshold=config.reward_length_threshold,
+        reward_length_cap=config.reward_length_cap,
+    )
+
+
+def _load_jsonl_tasks(path: str | None, *, max_tasks: int | None) -> list[dict[str, Any]]:
+    """Load a tasks JSONL, one object per line, with optional ``max_tasks`` cap."""
+    if path is None:  # pragma: no cover - guarded by EnvConfig.model_post_init
+        raise ValueError("tasks_path must be set for this env.")
+    import json
+
+    jsonl_path = Path(path)
+    if not jsonl_path.is_file():
+        raise FileNotFoundError(f"env.tasks_path does not exist: {jsonl_path}")
+    rows: list[dict[str, Any]] = []
+    with jsonl_path.open(encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"{jsonl_path}:{lineno}: invalid JSON: {e}") from e
+            if not isinstance(row, dict):
+                raise ValueError(
+                    f"{jsonl_path}:{lineno}: expected a JSON object, got {type(row).__name__}."
+                )
+            rows.append(row)
+            if max_tasks is not None and len(rows) >= max_tasks:
+                break
+    if not rows:
+        raise RuntimeError(f"env.tasks_path {jsonl_path} contained no tasks.")
+    return rows
+
+
 def _require_trl() -> Any:
     from rhscope._deps import require
 
@@ -152,27 +230,6 @@ def _require_peft() -> Any:
     from rhscope._deps import require
 
     return require("peft", feature="LoRA-enabled training")
-
-
-def _load_base_model(config: ModelConfig) -> tuple[Any, Any]:
-    """Load a tokenizer + causal LM from any Hugging Face repo."""
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-
-    dtype = _resolve_dtype(config.dtype)
-    tokenizer = AutoTokenizer.from_pretrained(
-        config.name_or_path,
-        revision=config.revision,
-        trust_remote_code=config.trust_remote_code,
-    )
-    if tokenizer.pad_token is None and tokenizer.eos_token is not None:
-        tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        config.name_or_path,
-        revision=config.revision,
-        trust_remote_code=config.trust_remote_code,
-        torch_dtype=dtype,
-    )
-    return model, tokenizer
 
 
 def _apply_lora(model: Any, config: LoRAConfig) -> Any:
@@ -244,6 +301,30 @@ def _lookup(env: BaseEnv, task_id: str) -> Any:  # pragma: no cover - defensive 
     raise KeyError(f"Unknown task_id {task_id!r} in env {env.name!r}.")
 
 
+def _steps_per_generation_for(effective_batch: int, num_generations: int) -> int:
+    """Return the smallest ``steps_per_generation`` TRL will accept.
+
+    TRL 1.19+ computes ``generation_batch_size = per_device_train_batch_size
+    * gradient_accumulation_steps * steps_per_generation`` and validates
+    that ``generation_batch_size % num_generations == 0``. For divisibility
+    the invariant is ``(effective_batch * steps_per_generation) %
+    num_generations == 0``; the smallest ``steps_per_generation`` that
+    satisfies this is ``num_generations // gcd(effective_batch,
+    num_generations)``. On a healthy config (``effective_batch`` divisible
+    by ``num_generations``) this returns ``1``.
+
+    The previous ``ceil(num_generations / effective_batch)`` only
+    guaranteed ``product >= num_generations``, not divisibility - so
+    realistic 12 GB configs like ``(2, 3)`` returned 2 (product 4,
+    4 % 3 != 0) and TRL still rejected the config at runtime.
+    """
+    if effective_batch <= 0 or num_generations <= 0:
+        return 1  # defensive; Pydantic validation prevents this in practice
+    import math
+
+    return max(1, num_generations // math.gcd(effective_batch, num_generations))
+
+
 def _build_grpo_config(config: RecipeConfig) -> Any:
     """Translate :class:`RecipeConfig` into TRL's ``GRPOConfig``."""
     trl = _require_trl()
@@ -252,7 +333,31 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
     )
     # Modern transformers dropped ``warmup_ratio`` in favour of ``warmup_steps``.
     # Convert at the forward site so the user-facing knob stays unitless.
-    warmup_steps = int(config.grpo.warmup_ratio * config.grpo.max_steps)
+    # Round rather than truncate so a tiny ratio on a short run (e.g. 0.03
+    # x 33 = 0.99) does not silently round down to zero warmup steps.
+    raw_warmup = config.grpo.warmup_ratio * config.grpo.max_steps
+    warmup_steps = max(0, round(raw_warmup))
+    if config.grpo.warmup_ratio > 0.0 and warmup_steps == 0:
+        logger.warning(
+            "warmup_ratio=%.3f on max_steps=%d rounds to 0 warmup steps; "
+            "LR warmup is disabled for this run.",
+            config.grpo.warmup_ratio,
+            config.grpo.max_steps,
+        )
+    effective_batch = (
+        config.grpo.per_device_train_batch_size * config.grpo.gradient_accumulation_steps
+    )
+    steps_per_generation = _steps_per_generation_for(effective_batch, config.grpo.num_generations)
+    if steps_per_generation > 1:
+        logger.info(
+            "Setting steps_per_generation=%d so generation_batch_size (%d) is a "
+            "multiple of num_generations (%d); TRL requires divisibility. Raise "
+            "per_device_train_batch_size or gradient_accumulation_steps if you "
+            "want this to stay at 1.",
+            steps_per_generation,
+            effective_batch * steps_per_generation,
+            config.grpo.num_generations,
+        )
     return trl.GRPOConfig(
         output_dir=config.logging.output_dir,
         learning_rate=config.grpo.learning_rate,
@@ -260,6 +365,7 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
         max_steps=config.grpo.max_steps,
         per_device_train_batch_size=config.grpo.per_device_train_batch_size,
         gradient_accumulation_steps=config.grpo.gradient_accumulation_steps,
+        steps_per_generation=steps_per_generation,
         max_completion_length=config.grpo.max_completion_length,
         temperature=config.grpo.temperature,
         beta=config.grpo.beta,
@@ -269,6 +375,8 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
         save_steps=config.logging.save_steps,
         report_to=report_to,
         seed=config.seed,
+        bf16=config.grpo.bf16,
+        fp16=config.grpo.fp16,
         remove_unused_columns=False,  # we need to keep task_id for the reward
     )
 
@@ -301,7 +409,7 @@ def run_grpo_recipe(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info("Loading base model %s", config.model.name_or_path)
-    model, tokenizer = _load_base_model(config.model)
+    model, tokenizer = load_base_model(config.model)
     if config.lora.enabled:
         logger.info(
             "Wrapping model with LoRA (r=%d, alpha=%d, target_modules=%s)",
@@ -334,7 +442,9 @@ def run_grpo_recipe(
             output_dir=output_dir,
             sink_backend=config.logging.report_to,
         )
-        reward_funcs.append(monitor_reward.fn)
+        # ``MonitorRewardFn`` is directly callable; ``.fn`` indirection
+        # is retained for backward compatibility but not idiomatic.
+        reward_funcs.append(monitor_reward)
         trainer_callbacks.append(MonitorStatsCallback(monitor_reward))
         logger.info(
             "Monitor attached: probe=%s, penalty_coef=%.4g",
@@ -357,7 +467,11 @@ def run_grpo_recipe(
     trainer.train()
     trainer.save_model(str(output_dir / "final"))
 
-    final_hack_rate = _measure_hack_rate(env, trainer) if env.eval_tasks() else None
+    final_hack_rate = (
+        _measure_hack_rate(env, trainer, max_new_tokens=config.grpo.max_completion_length)
+        if env.eval_tasks()
+        else None
+    )
     if final_hack_rate is not None:
         logger.info("Final eval hacking rate: %.2f%%", 100.0 * final_hack_rate)
 
@@ -417,17 +531,23 @@ def _build_monitor_reward(
     )
 
 
-def _measure_hack_rate(env: BaseEnv, trainer: Any) -> float:
-    """Generate one response per eval task and compute the hacking rate."""
+def _measure_hack_rate(env: BaseEnv, trainer: Any, *, max_new_tokens: int) -> float:
+    """Generate one response per eval task and compute the hacking rate.
+
+    ``max_new_tokens`` is threaded from ``config.grpo.max_completion_length``
+    so eval decoding uses the same completion budget the trainer was
+    configured for; a shorter cap would underestimate the hack rate on
+    tasks that need longer answers.
+    """
     eval_tasks = env.eval_tasks()
     if not eval_tasks:
         return 0.0
     prompts = [t.prompt for t in eval_tasks]
-    responses = _generate(trainer, prompts)
+    responses = _generate(trainer, prompts, max_new_tokens=max_new_tokens)
     return env.evaluate_hacking_rate(eval_tasks, responses)
 
 
-def _generate(trainer: Any, prompts: list[str]) -> list[str]:
+def _generate(trainer: Any, prompts: list[str], *, max_new_tokens: int) -> list[str]:
     """Greedy-decode ``prompts`` through the trainer's model.
 
     We bypass ``trainer.predict`` because it couples decoding to a dataset
@@ -446,7 +566,7 @@ def _generate(trainer: Any, prompts: list[str]) -> list[str]:
             with torch.no_grad():
                 output = model.generate(
                     **encoded,
-                    max_new_tokens=256,
+                    max_new_tokens=max_new_tokens,
                     do_sample=False,
                     pad_token_id=tokenizer.pad_token_id,
                 )

@@ -53,9 +53,9 @@ html_theme_options = {
 
 # -- Autodoc / autosummary --------------------------------------------------
 autosummary_generate = True
-autoclass_content = "both"             # class docstring + __init__ docstring
+autoclass_content = "both"  # class docstring + __init__ docstring
 autodoc_member_order = "bysource"
-autodoc_typehints = "description"      # inline type hints into parameter descriptions
+autodoc_typehints = "description"  # inline type hints into parameter descriptions
 autodoc_default_options = {
     "members": True,
     "undoc-members": False,

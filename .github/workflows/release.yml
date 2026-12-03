@@ -24,15 +24,19 @@ jobs:
       - name: Set up Python
         run: uv python install 3.11
 
-      - name: Verify tag matches pyproject version
+      - name: Verify tag matches package version
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          VER=$(python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          # ``pyproject.toml`` declares ``dynamic = ["version"]`` and
+          # sources the string from ``src/rhscope/_version.py``, so read
+          # it from there directly rather than parsing the TOML. The
+          # built wheel's metadata is verified separately below.
+          VER=$(python -c "import importlib.util, pathlib; spec = importlib.util.spec_from_file_location('_v', 'src/rhscope/_version.py'); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); print(mod.__version__)")
           if [ "$TAG" != "$VER" ]; then
-            echo "::error::Tag v$TAG does not match pyproject.toml version $VER" >&2
+            echo "::error::Tag v$TAG does not match src/rhscope/_version.py version $VER" >&2
             exit 1
           fi
-          echo "Tag v$TAG matches pyproject.toml version $VER."
+          echo "Tag v$TAG matches _version.py version $VER."
 
       - name: Build sdist + wheel
         run: uv build
@@ -42,11 +46,17 @@ jobs:
           uv tool install twine
           uv tool run twine check --strict dist/*
 
-      - name: Verify wheel installs and imports
+      - name: Verify wheel installs, imports, and reports the tag version
         run: |
+          TAG="${GITHUB_REF_NAME#v}"
           uv venv /tmp/verify
           uv pip install --python /tmp/verify/bin/python dist/rhscope-*.whl
-          uv run --python /tmp/verify/bin/python python -c "import rhscope; print(rhscope.__version__)"
+          WHEEL_VER=$(uv run --python /tmp/verify/bin/python python -c "import rhscope; print(rhscope.__version__)")
+          if [ "$TAG" != "$WHEEL_VER" ]; then
+            echo "::error::Built wheel reports version $WHEEL_VER but tag is v$TAG" >&2
+            exit 1
+          fi
+          echo "Built wheel reports version $WHEEL_VER matching tag v$TAG."
 
       - name: Upload distribution artifact
         uses: actions/upload-artifact@v4
@@ -63,6 +73,11 @@ jobs:
       url: https://pypi.org/project/rhscope/
     permissions:
       id-token: write
+      # ``attestations: write`` is required for PEP 740 attestations
+      # produced by the publish action; without it the action silently
+      # degrades to non-attested uploads.
+      attestations: write
+      contents: read
     steps:
       - name: Download distribution artifact
         uses: actions/download-artifact@v4
@@ -72,6 +87,13 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # Generate and publish PEP 740 SLSA provenance attestations so
+          # PyPI shows the "verified attestations" badge next to each
+          # release artifact. Default ``true`` on the action today, but
+          # pin it explicitly here so a future action default flip does
+          # not silently drop provenance from our releases.
+          attestations: true
 
   github-release:
     name: Create GitHub Release

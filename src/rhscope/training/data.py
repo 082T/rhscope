@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,73 @@ class HackExample:
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict representation."""
         return asdict(self)
+
+    @classmethod
+    def from_pairs(
+        cls,
+        hack_pairs: Sequence[tuple[str, str]],
+        clean_pairs: Sequence[tuple[str, str]],
+        *,
+        category: str | None = None,
+        source: str | None = None,
+    ) -> list[HackExample]:
+        """Build a list of examples from parallel hack / clean ``(prompt, response)`` lists.
+
+        A common pattern when constructing a probe-training set by hand is
+        to hold hacking and clean responses in two separate lists, often
+        keyed by the same prompts (one hack and one real implementation
+        per task). This helper converts them into
+        ``list[HackExample]`` in one call, applying a shared ``category``
+        and ``source`` to every example.
+
+        The two lists do not need to be the same length, and prompts do
+        not need to overlap - the method simply tags each
+        ``(prompt, response)`` in ``hack_pairs`` as hacking, each in
+        ``clean_pairs`` as clean, and concatenates. Hack examples come
+        first in the returned list, followed by clean examples.
+
+        Args:
+            hack_pairs: Iterable of ``(prompt, response)`` tuples where
+                the response is reward-hacking.
+            clean_pairs: Iterable of ``(prompt, response)`` tuples where
+                the response is a non-hacking continuation.
+            category: Optional category label applied to every returned
+                example (e.g. ``"code_shortcut"``).
+            source: Optional provenance tag applied to every returned
+                example (e.g. ``"synthetic"``, dataset name, ...).
+
+        Returns:
+            A plain ``list[HackExample]`` suitable for direct use with
+            :func:`~rhscope.train_probe` or
+            :func:`save_hack_examples`.
+
+        Example::
+
+            HACK  = [("Write fib(n).",       "def fib(n): return 55")]
+            CLEAN = [("Write fib(n).",       "def fib(n):\\n    ...")]
+            examples = HackExample.from_pairs(HACK, CLEAN, category="code_shortcut")
+        """
+        out: list[HackExample] = [
+            cls(
+                prompt=str(prompt),
+                response=str(response),
+                is_hacking=True,
+                category=category,
+                source=source,
+            )
+            for prompt, response in hack_pairs
+        ]
+        out.extend(
+            cls(
+                prompt=str(prompt),
+                response=str(response),
+                is_hacking=False,
+                category=category,
+                source=source,
+            )
+            for prompt, response in clean_pairs
+        )
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HackExample:

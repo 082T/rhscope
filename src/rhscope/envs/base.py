@@ -29,6 +29,16 @@ from typing import Any, ClassVar
 _ENV_REGISTRY: dict[str, type[BaseEnv]] = {}
 
 
+class EnvTaskSchemaError(ValueError):
+    """Raised when an ``EnvTask``'s ``metadata`` is missing or malformed.
+
+    Distinct from plain ``ValueError`` so pipelines can catch schema issues
+    separately from other validation errors (bad thresholds, missing
+    patterns, etc.). Every concrete env raises this when its own
+    ``_unpack`` validator rejects a task.
+    """
+
+
 @dataclass
 class EnvTask:
     """A single task from an environment.

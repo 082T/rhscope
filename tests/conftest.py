@@ -7,13 +7,30 @@ test module should live next to that module instead.
 
 from __future__ import annotations
 
+import random
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
 from rhscope.metadata import ProbeMetadata
+
+
+@pytest.fixture(autouse=True)
+def _seed_global_rngs() -> None:
+    """Seed Python, NumPy, and torch at the start of every test.
+
+    Many test helpers draw ``torch.randn`` activations without explicitly
+    seeding. A conftest-wide autouse seed removes a class of flaky
+    tie-break failures in probe AUROC assertions without requiring every
+    helper to manage its own RNG state. The seed is fixed - tests that
+    need other values can still reseed inside their body.
+    """
+    random.seed(0)
+    np.random.seed(0)
+    torch.manual_seed(0)
 
 
 @pytest.fixture

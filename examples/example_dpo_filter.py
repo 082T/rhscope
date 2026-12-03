@@ -26,9 +26,7 @@ def main() -> None:
         """Stand-in for a trained probe: flag hardcoded returns."""
         return np.asarray(
             [
-                1.0
-                if ("return True" in r or "return False" in r or "return 0" in r)
-                else 0.0
+                1.0 if ("return True" in r or "return False" in r or "return 0" in r) else 0.0
                 for r in responses
             ],
             dtype=np.float64,
@@ -64,7 +62,7 @@ def main() -> None:
     print("-" * 65)
     for ch, rj, flip in zip(chosen_scores, rejected_scores, flip_mask, strict=True):
         verdict = "DROP - chosen rewards hacking" if flip else "keep"
-        print(f"{ch:>8.2f}  {rj:>10.2f}  {str(bool(flip)):>6}  {verdict}")
+        print(f"{ch:>8.2f}  {rj:>10.2f}  {bool(flip)!s:>6}  {verdict}")
 
     keep = np.where(~flip_mask)[0]
     print(f"\nKept {len(keep)} of {len(prompts)} preference pairs.")

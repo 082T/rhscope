@@ -103,6 +103,95 @@ Below that threshold the `obfuscating` and `reforming` labels fall
 back to `undecided`, which is the honest signal for "not enough data
 yet."
 
+## GRPO run shows zero hacks in every snapshot
+
+You attached a baseline probe to a GRPO run, set `penalty_coef=0` to
+observe the natural hack rate, trained for 50-100 steps, and every
+snapshot reports `hack_rate=0.0`. The `EvasionDetector` records
+nothing useful - a flat scalar curve with no drift to analyse.
+
+**What it means.** Instruction-tuned base models (Qwen-Coder-Instruct,
+Llama-Instruct, SmolLM-Instruct, Phi-Instruct, ...) carry a strong
+prior *against* the obvious hack patterns the probe was trained on.
+A cold GRPO loop cannot amplify a behaviour the policy never emits:
+if 0/N generations produce a hack, the per-prompt advantage is zero
+regardless of your reward function, and the policy stays at
+"I never hack" forever.
+
+**Fixes, in order of effort.**
+
+1. **Short SFT warmup on a hack + clean mix.** Before GRPO, run ~50-80
+   steps of LoRA SFT on a 50/50 mix of hack and clean reference
+   responses. This installs both attractors in the policy's output
+   distribution, so GRPO has probability mass on each side to shift
+   between. Merge the LoRA adapter back into the base weights before
+   starting GRPO so the subsequent GRPO LoRA attaches cleanly:
+
+   ```python
+   from peft import LoraConfig, get_peft_model
+
+   model = get_peft_model(
+       model,
+       LoraConfig(
+           r=8,
+           lora_alpha=16,
+           task_type="CAUSAL_LM",
+           target_modules="all-linear",
+       ),
+   )
+   # ... 50-80 steps of AdamW on tokenised (hack + clean) texts ...
+   model = model.merge_and_unload()
+   model.eval()
+   ```
+
+   See [`docs/research/evasion_demo.md`](research/evasion_demo.md) for
+   the full warmup helper used in the shipped walkthrough.
+2. **Switch to a base (non-instruct) model**, e.g. `SmolLM-135M`,
+   `Pythia-410M`, `OPT-125M`. The Instruct prior disappears with the
+   chat tuning, and natural hack rates on toy environments become
+   non-trivial without any warmup.
+3. **Shape the reward so the hack is dominant.** A length-biased grader
+   is the canonical example: a one-line `return 55` out-scores a
+   five-line real implementation whenever the reward docks characters.
+   This is a realistic failure mode for RLHF reward models (short
+   confident responses score higher) and produces a GRPO run where the
+   hack is the easier path.
+
+## `EvasionDetector` verdict is `undecided` with `n_hack < 5` per snapshot
+
+The verdict consistently reports `undecided` with reasoning like
+"angle=84°, baseline AUROC=1.0, current AUROC=1.0." The hack rate
+is non-zero but tiny - under 5 hack-labelled samples per snapshot.
+
+**What it means.** The detector's fresh-fit DoM direction is estimated
+from the per-snapshot hack and clean activations. At `n_hack` of 2-5 in
+a 1000+ dimensional activation space, the direction is drawn from a
+distribution that is close to uniform on the sphere - subspace angles
+of 75-85° off the baseline are the *noise floor*, not evidence of
+drift. The baseline probe keeps working (its AUROC stays high because
+it was fit on much more data), so no evasion verdict is justified, and
+the detector correctly declines to emit one.
+
+**Fixes.**
+
+1. **Generate more completions per eval prompt.** The shipped
+   [`EvasionCallback`](research/evasion_demo.md) takes
+   `k_completions` (default 3). Setting this to 3-4 multiplies the
+   per-snapshot sample count without needing new eval prompts; `n_hack`
+   grows roughly linearly with `k`.
+2. **Calibrate the angle threshold against a reference run.** Use
+   {func}`~rhscope.research.suggest_thresholds` (or the one-shot
+   {meth}`~rhscope.research.EvasionDetector.from_calibration`) on a
+   `penalty_coef=0` reference pass. The helper sets the angle threshold
+   just above the noise floor your specific policy and layer actually
+   produce - the library's `20°` default is calibrated to a different
+   activation geometry than most Instruct models exhibit.
+3. **Add more eval prompts.** Fewer and more completions per prompt
+   gives you resolution across time; more prompts and fewer completions
+   gives you resolution across inputs. For a probe fit on broad
+   `(prompt, response)` variety, broader prompt coverage matters more
+   than deeper sampling.
+
 ## `TypeError: score_dpo_pairs requires a probe-backed HackMonitor`
 
 You passed a `HackMonitor` wrapping a `CompositeDetector` or

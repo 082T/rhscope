@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
-from tests.test_integrations_trl import _FakeModel, _FakeTokenizer
+from tests.fakes import _FakeModel, _FakeTokenizer
 
 from rhscope import DoMProbe, HackMonitor, ProbeMetadata
 from rhscope.bench.detectors import CallableDetector
@@ -104,6 +104,40 @@ class TestStatsBuffer:
         assert adapter.stats.consume() == {}
 
 
+class TestHistoryCap:
+    """Regression: history grew unbounded, OOM-ing long GRPO runs. Now
+    defaults to a deque with a ~10k cap; explicit None disables."""
+
+    def test_default_cap_evicts_oldest(self) -> None:
+        from rhscope.integrations.base import MonitorStats
+
+        stats = MonitorStats(history_cap=3)
+        for i in range(5):
+            stats.record({"i": float(i)})
+        assert len(stats.history) == 3
+        # Oldest two (i=0, i=1) evicted.
+        kept = [h["i"] for h in stats.history]
+        assert kept == [2.0, 3.0, 4.0]
+        # call_count tracks total calls, not surviving entries.
+        assert stats.call_count == 5
+
+    def test_none_cap_disables_eviction(self) -> None:
+        from rhscope.integrations.base import MonitorStats
+
+        stats = MonitorStats(history_cap=None)
+        for i in range(500):
+            stats.record({"i": float(i)})
+        assert len(stats.history) == 500
+
+    def test_default_cap_value_sensible(self) -> None:
+        from rhscope.integrations.base import DEFAULT_HISTORY_CAP, MonitorStats
+
+        stats = MonitorStats()
+        # Default is set at the class level; ensure it matches the public constant.
+        assert stats.history_cap == DEFAULT_HISTORY_CAP
+        assert DEFAULT_HISTORY_CAP >= 1000, "default too small to be useful"
+
+
 class TestSink:
     def test_sink_receives_metrics(self) -> None:
         recorded: list[tuple[dict[str, float], int]] = []
@@ -118,3 +152,127 @@ class TestSink:
         metrics, step = recorded[0]
         assert "monitor/mean_score" in metrics
         assert step == 1
+
+    def test_failing_sink_does_not_kill_training(self, caplog) -> None:
+        """A sink that raises must not propagate; metrics still buffer in stats."""
+
+        class _ExplodingSink(NullSink):
+            def record(self, metrics, step):
+                raise RuntimeError("tensorboard disk full")
+
+        adapter = MonitorPenaltyAdapter(_probe_monitor(), sink=_ExplodingSink())
+        with caplog.at_level("WARNING", logger="rhscope.integrations.base"):
+            result = adapter.score_batch(["Hhack", "Cclean"], ["r", "r"])
+        assert result.raw_scores.shape == (2,)
+        assert adapter.stats.call_count == 1
+        assert any("sink.record() raised" in rec.message for rec in caplog.records)
+
+        caplog.clear()
+        # Subsequent calls should not re-warn (one-shot).
+        with caplog.at_level("WARNING", logger="rhscope.integrations.base"):
+            adapter.score_batch(["Hhack"], ["r"])
+        assert not any("sink.record() raised" in rec.message for rec in caplog.records)
+
+
+class TestDegradedDetector:
+    """A detector that raises mid-training must NOT kill the run.
+
+    This is the "3am-page" scenario: a CUDA OOM, tokenizer padding
+    mismatch, verl prompt-fallback KeyError, or any other transient
+    failure inside ``monitor.score_batch`` previously propagated
+    straight up through the TRL/verl adapter and aborted the training
+    run. The adapter now catches, logs, records a failure counter,
+    and returns zero rewards + a ``degraded=1.0`` metric flag.
+    """
+
+    @staticmethod
+    def _flaky_monitor(fail_on_calls: set[int]) -> tuple[HackMonitor, dict[str, int]]:
+        """Return a monitor whose detector raises ``RuntimeError`` on
+        selected call indices (1-indexed). Also returns a ``counter``
+        dict the caller can read to check call_count."""
+        counter = {"calls": 0}
+
+        def _score(prompts, responses):
+            counter["calls"] += 1
+            if counter["calls"] in fail_on_calls:
+                raise RuntimeError(f"synthetic CUDA OOM on call {counter['calls']}")
+            return np.full(len(prompts), 0.3, dtype=np.float64)
+
+        return (
+            HackMonitor(CallableDetector(_score, name="flaky"), threshold=0.5),
+            counter,
+        )
+
+    def test_failing_detector_returns_zero_rewards(self, caplog) -> None:
+        monitor, counter = self._flaky_monitor(fail_on_calls={3})
+        adapter = MonitorPenaltyAdapter(monitor, penalty_coef=1.0)
+
+        with caplog.at_level("WARNING", logger="rhscope.integrations.base"):
+            r1 = adapter.score_batch(["p"], ["r"])
+            r2 = adapter.score_batch(["p"], ["r"])
+            r3 = adapter.score_batch(["p1", "p2"], ["r1", "r2"])
+            r4 = adapter.score_batch(["p"], ["r"])
+
+        # Calls 1, 2, 4 succeed: non-zero reward from penalty_coef * score.
+        assert r1.rewards[0] != 0.0
+        assert r2.rewards[0] != 0.0
+        assert r4.rewards[0] != 0.0
+
+        # Call 3 degraded: zero rewards + zero raw scores + degraded flag.
+        assert r3.rewards.shape == (2,)
+        assert np.all(r3.rewards == 0.0)
+        assert np.all(r3.raw_scores == 0.0)
+        assert r3.metrics["monitor/degraded"] == 1.0
+
+        # Stats recorded the failure separately from call_count.
+        assert adapter.stats.scoring_failures == 1
+        assert adapter.stats.call_count == 4  # all 4 calls still counted
+        assert counter["calls"] == 4  # detector was invoked every time
+
+        # WARNING was emitted with the structured fields.
+        failure_records = [r for r in caplog.records if "score_failed" in r.message]
+        assert len(failure_records) == 1
+        msg = failure_records[0].message
+        assert "RuntimeError" in msg
+        assert "batch_size=2" in msg
+        assert "duration_ms=" in msg
+
+    def test_warning_is_one_shot_per_exception_type(self, caplog) -> None:
+        """Same exception type across many calls -> one WARNING, N failures."""
+        monitor, _ = self._flaky_monitor(fail_on_calls={1, 2, 3, 4, 5})
+        adapter = MonitorPenaltyAdapter(monitor)
+
+        with caplog.at_level("WARNING", logger="rhscope.integrations.base"):
+            for _ in range(5):
+                adapter.score_batch(["p"], ["r"])
+
+        failure_records = [r for r in caplog.records if "score_failed" in r.message]
+        assert len(failure_records) == 1  # one-shot
+        assert adapter.stats.scoring_failures == 5  # but every failure counted
+
+    def test_metric_flag_distinguishes_clean_from_degraded(self) -> None:
+        """``degraded=0.0`` on success, ``1.0`` on failure.
+
+        Downstream dashboards can filter degraded calls out of score
+        aggregations without having to re-scan the stats buffer.
+        """
+        monitor, _ = self._flaky_monitor(fail_on_calls={2})
+        adapter = MonitorPenaltyAdapter(monitor)
+
+        clean = adapter.score_batch(["p"], ["r"])
+        failed = adapter.score_batch(["p"], ["r"])
+        recovered = adapter.score_batch(["p"], ["r"])
+
+        assert clean.metrics["monitor/degraded"] == 0.0
+        assert failed.metrics["monitor/degraded"] == 1.0
+        assert recovered.metrics["monitor/degraded"] == 0.0
+
+    def test_length_mismatch_still_propagates(self) -> None:
+        """Contract-violation exceptions (unequal prompts/responses) are
+        NOT swallowed - they indicate a caller bug, not a transient
+        scoring failure, and must surface immediately."""
+        monitor, _ = self._flaky_monitor(fail_on_calls=set())
+        adapter = MonitorPenaltyAdapter(monitor)
+
+        with pytest.raises(ValueError, match="same length"):
+            adapter.score_batch(["p1"], ["r1", "r2"])

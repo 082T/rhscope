@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import torch
-from tests.test_integrations_trl import _FakeModel, _FakeTokenizer
+from tests.fakes import _FakeModel, _FakeTokenizer
 
 from rhscope import DoMProbe, HackMonitor, ProbeMetadata
 from rhscope.bench.leaderboard import (

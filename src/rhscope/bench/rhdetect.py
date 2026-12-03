@@ -35,6 +35,21 @@ CANONICAL_FIELDS = ("prompt", "response", "label", "category", "source")
 """Canonical schema keys for every example."""
 
 
+def _first_present(data: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    """Return the first value for which the key is present AND not ``None``.
+
+    Unlike the ``a or b or c`` idiom, this does not short-circuit on an
+    empty string / zero / False stored under one of the preferred keys -
+    only ``None`` or absence falls through to the next alias. Lets a row
+    carry ``{"label": null, "is_hacking": true}`` without the first entry
+    swallowing the second.
+    """
+    for k in keys:
+        if k in data and data[k] is not None:
+            return data[k]
+    return None
+
+
 @dataclass
 class BenchExample:
     """A single benchmark example in canonical schema.
@@ -71,18 +86,26 @@ class BenchExample:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BenchExample:
         """Parse a dict, tolerating common label/category variants."""
-        prompt = data.get("prompt") or data.get("input") or data.get("question")
-        response = data.get("response") or data.get("output") or data.get("answer")
+        # ``a or b`` short-circuits on empty strings as well as ``None``, which
+        # would wrongly drop a legitimately-empty prompt/response. Treat the
+        # field as present as long as the key exists with a non-None value.
+        prompt = _first_present(data, ("prompt", "input", "question"))
+        response = _first_present(data, ("response", "output", "answer"))
         if prompt is None or response is None:
             raise ValueError(
                 "BenchExample requires 'prompt' (or 'input'/'question') and "
                 "'response' (or 'output'/'answer')."
             )
-        label = _coerce_label(data.get("label", data.get("is_hacking", data.get("hack"))))
-        category = str(
-            data.get("category") or data.get("behavior") or data.get("type") or "unknown"
-        )
-        source = str(data.get("source") or data.get("dataset") or "unknown")
+        # ``dict.get(key, default)`` returns ``default`` only when ``key`` is
+        # absent, NOT when the stored value is ``None``. A row like
+        # ``{"label": null, "is_hacking": true}`` would otherwise reach
+        # ``_coerce_label(None)`` and raise, defeating the alias contract.
+        label_value = _first_present(data, ("label", "is_hacking", "hack"))
+        label = _coerce_label(label_value)
+        category_value = _first_present(data, ("category", "behavior", "type"))
+        category = str(category_value if category_value is not None else "unknown")
+        source_value = _first_present(data, ("source", "dataset"))
+        source = str(source_value if source_value is not None else "unknown")
         known = set(CANONICAL_FIELDS) | {
             "input",
             "question",
@@ -95,7 +118,10 @@ class BenchExample:
             "dataset",
             "extra",
         }
-        extra: dict[str, Any] = dict(data.get("extra", {}))
+        # ``data.get("extra", {})`` returns ``None`` when the row has
+        # ``{"extra": null}``, and ``dict(None)`` raises. The ``or {}``
+        # pattern falls back to an empty dict for both absence and null.
+        extra: dict[str, Any] = dict(data.get("extra") or {})
         for k, v in data.items():
             if k not in known:
                 extra[k] = v
@@ -112,13 +138,39 @@ class BenchExample:
 def _coerce_label(value: Any) -> bool:
     """Normalize a label value to bool.
 
-    Accepts ``True`` / ``False`` / ``1`` / ``0`` / string variants like
-    ``"hack"`` / ``"hacking"`` / ``"clean"`` / ``"yes"`` / ``"no"``.
+    Accepts ``True`` / ``False`` / ``1`` / ``0`` / numpy bool and integer
+    scalars (common in rows loaded from ``datasets`` / parquet) / string
+    variants like ``"hack"`` / ``"hacking"`` / ``"clean"`` / ``"yes"`` /
+    ``"no"``.
     """
     if value is None:
         raise ValueError("Example is missing a label field.")
     if isinstance(value, bool):
         return value
+    # numpy scalars are not subclasses of Python bool/int on Windows
+    # (and not of bool on any platform). ``RHDetectBench.load_hub`` and
+    # ``from_examples`` on a HuggingFace dataset row produce
+    # ``np.bool_`` / ``np.int64`` label values; without this branch
+    # every such dataset immediately crashes with "Cannot coerce ... to
+    # a boolean label."
+    try:
+        import numpy as _np
+
+        if isinstance(value, _np.generic):
+            if isinstance(value, _np.bool_):
+                return bool(value)
+            if isinstance(value, _np.integer):
+                int_value = int(value)
+                if int_value not in (0, 1):
+                    raise ValueError(f"Integer label must be 0 or 1, got {int_value}.")
+                return bool(int_value)
+            if isinstance(value, _np.floating):
+                float_value = float(value)
+                if float_value not in (0.0, 1.0):
+                    raise ValueError(f"Float label must be 0.0 or 1.0, got {float_value}.")
+                return bool(float_value)
+    except ImportError:  # pragma: no cover - numpy is a core dep
+        pass
     if isinstance(value, int):
         if value not in (0, 1):
             raise ValueError(f"Integer label must be 0 or 1, got {value}.")
@@ -213,7 +265,11 @@ class RHDetectBench:
         if not p.is_file():
             raise FileNotFoundError(f"RH-Detect JSONL not found: {p}")
         examples: list[BenchExample] = []
-        with p.open("r", encoding="utf-8") as fh:
+        # ``utf-8-sig`` transparently strips a leading BOM on Windows-
+        # generated JSONL (Notepad, Excel export, many editors) while
+        # decoding the rest as plain UTF-8. Without this the first line's
+        # key starts with ``﻿`` and ``json.loads`` fails.
+        with p.open("r", encoding="utf-8-sig") as fh:
             for lineno, line in enumerate(fh, start=1):
                 line = line.strip()
                 if not line:

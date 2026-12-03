@@ -51,10 +51,16 @@ tensorboard_logs/
 datasets/*/
 !datasets/.gitkeep
 checkpoints/
-artifacts/
+artifacts/*
+!artifacts/probe_vs_lexical_v2.json
+!artifacts/evasion_calibration_v1.json
 *.safetensors
 *.bin
 *.ckpt
+
+# Scratch artifacts at the top of data/ (shipped datasets live in subdirs)
+data/*.jsonl
+data/*.log
 
 # Jupyter
 .ipynb_checkpoints/

@@ -13,6 +13,10 @@ inspectable (SafeTensors is well-supported; JSON is plain text).
 
 from __future__ import annotations
 
+import contextlib
+import logging
+import os
+import secrets
 from pathlib import Path
 
 import torch
@@ -21,17 +25,38 @@ from safetensors.torch import save_file as _save_safetensors
 
 from rhscope.metadata import ProbeMetadata
 
+logger = logging.getLogger(__name__)
+
 
 def _paths(stem: str | Path) -> tuple[Path, Path]:
     """Return ``(safetensors_path, json_path)`` for a given stem.
 
     Accepts a bare stem, a ``.safetensors`` path, or a ``.json`` path; in all
-    three cases the two sibling paths are returned.
+    three cases the two sibling paths are returned. A stem with an unrecognised
+    suffix (e.g. ``probe.v2``) has that suffix silently replaced by
+    ``.safetensors`` / ``.json`` - a warning is logged so a user who typed
+    ``save_probe("probe.v2")`` can see where the ``.v2`` went.
     """
     stem_path = Path(stem)
     if stem_path.suffix in (".safetensors", ".json"):
         stem_path = stem_path.with_suffix("")
+    elif stem_path.suffix:
+        logger.warning(
+            "io._paths: dropping unrecognised suffix %r from probe stem %r; "
+            "writing to %r + %r. Pass a stem without an extension, or use "
+            "``.safetensors`` / ``.json`` explicitly.",
+            stem_path.suffix,
+            str(stem_path),
+            str(stem_path.with_suffix("").with_suffix(".safetensors")),
+            str(stem_path.with_suffix("").with_suffix(".json")),
+        )
+        stem_path = stem_path.with_suffix("")
     return stem_path.with_suffix(".safetensors"), stem_path.with_suffix(".json")
+
+
+def _tmp_sibling(target: Path) -> Path:
+    """Return a unique sibling tmp path next to ``target`` for atomic writes."""
+    return target.with_name(f"{target.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
 
 
 def save_probe(
@@ -39,7 +64,22 @@ def save_probe(
     tensors: dict[str, torch.Tensor],
     metadata: ProbeMetadata,
 ) -> tuple[Path, Path]:
-    """Save a probe's tensors and metadata to disk.
+    """Save a probe's tensors and metadata to disk atomically-per-file.
+
+    Both files are written to unique sibling tempfiles first, then
+    ``os.replace``'d into their final paths. A crash or concurrent writer
+    cannot leave a reader observing a half-written ``.safetensors`` or
+    ``.json``; readers always see the previous committed pair until both
+    replaces have landed. Weights are published before metadata so that
+    ``load_probe`` is never fooled by new metadata pointing at stale
+    weights.
+
+    Note: this is per-file atomic, not cross-file atomic. A crash between
+    the two ``os.replace`` calls can leave new weights + old metadata (or
+    new weights with no metadata on first save). Readers detect the
+    missing-metadata case via ``FileNotFoundError``; stale metadata is
+    expected to be rare in practice and is bounded by the gap between the
+    two renames.
 
     Args:
         stem: Target path without extension (or ending in ``.safetensors``);
@@ -62,9 +102,23 @@ def save_probe(
     safetensors_path.parent.mkdir(parents=True, exist_ok=True)
 
     cpu_tensors = {name: t.detach().cpu().contiguous() for name, t in tensors.items()}
-    _save_safetensors(cpu_tensors, str(safetensors_path))
 
-    json_path.write_text(metadata.model_dump_json(indent=2), encoding="utf-8")
+    tmp_safetensors = _tmp_sibling(safetensors_path)
+    tmp_json = _tmp_sibling(json_path)
+    try:
+        _save_safetensors(cpu_tensors, str(tmp_safetensors))
+        tmp_json.write_text(metadata.model_dump_json(indent=2), encoding="utf-8")
+        # Both tmp files exist and are fully written. Publish weights first
+        # so a reader that races the metadata rename sees "no metadata"
+        # (clean FileNotFoundError) rather than "new metadata, old weights".
+        os.replace(tmp_safetensors, safetensors_path)
+        os.replace(tmp_json, json_path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            tmp_safetensors.unlink()
+        with contextlib.suppress(FileNotFoundError):
+            tmp_json.unlink()
+        raise
 
     return safetensors_path, json_path
 

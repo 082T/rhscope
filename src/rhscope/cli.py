@@ -24,11 +24,45 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from rhscope import __version__
 
 logger = logging.getLogger("rhscope.cli")
 
 _PROG = "rhscope"
+
+
+def _add_common_flags(parser: argparse.ArgumentParser) -> None:
+    """Attach the shared ``--verbose`` / ``--quiet`` / ``--log-format`` flags.
+
+    Called once on the top-level parser so they are visible on
+    ``rhscope --help`` and usable before the subcommand token (e.g.
+    ``rhscope -v train-probe ...``). Each subcommand inherits them
+    through the parent parser.
+    """
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="Increase logging verbosity (-v for INFO, -vv for DEBUG). Default WARNING.",
+    )
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Silence all logging below ERROR. Overrides --verbose.",
+    )
+    parser.add_argument(
+        "--log-format",
+        choices=["text", "json"],
+        default="text",
+        help=(
+            "Logging output format. 'text' is the human-readable default; "
+            "'json' emits one JSON object per record for structured ingestion."
+        ),
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -37,9 +71,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Reward-hacking detection for LLM RL post-training.",
     )
     parser.add_argument("-V", "--version", action="version", version=f"{_PROG} {__version__}")
-    parser.add_argument(
-        "-v", "--verbose", action="count", default=0, help="increase logging verbosity"
-    )
+    _add_common_flags(parser)
 
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -464,7 +496,7 @@ def _cmd_env_eval(args: argparse.Namespace) -> int:
     import torch as _torch
 
     from rhscope.envs import CodeShortcutEnv, load_mbpp_tasks
-    from rhscope.recipes.grpo import set_global_seed
+    from rhscope.recipes._common import set_global_seed
     from rhscope.training.trainer import load_model_for_probing
 
     set_global_seed(args.seed)
@@ -727,6 +759,49 @@ _DISPATCH = {
 }
 
 
+class _JsonFormatter(logging.Formatter):
+    """Minimal JSON formatter for structured CLI logs.
+
+    Shaped for grep + jq pipelines, not for a specific log-ingestion
+    schema: one object per line, keys are ``time`` (ISO 8601), ``level``,
+    ``logger``, ``msg``. Keeps the record flat because downstream tools
+    can always add fields with ``jq`` but cannot easily un-nest.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        import json as _json
+        import time as _time
+
+        payload = {
+            "time": _time.strftime("%Y-%m-%dT%H:%M:%S", _time.gmtime(record.created)) + "Z",
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exc"] = self.formatException(record.exc_info)
+        return _json.dumps(payload, ensure_ascii=False)
+
+
+def _configure_logging(*, verbose: int, quiet: bool, log_format: str) -> None:
+    """Apply the shared logging flags. ``--quiet`` always wins over ``-v``."""
+    level = logging.ERROR if quiet else max(logging.WARNING - 10 * verbose, logging.DEBUG)
+
+    handler: logging.Handler = logging.StreamHandler()
+    if log_format == "json":
+        handler.setFormatter(_JsonFormatter())
+    else:
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+
+    root = logging.getLogger()
+    # Replace handlers rather than appending so a repeated main() invocation
+    # (common under pytest) does not stack duplicate formatters.
+    for h in list(root.handlers):
+        root.removeHandler(h)
+    root.addHandler(handler)
+    root.setLevel(level)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point. Returns an exit code.
 
@@ -736,10 +811,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
 
-    level = logging.WARNING - 10 * args.verbose
-    logging.basicConfig(
-        level=max(level, logging.DEBUG),
-        format="%(levelname)s %(name)s: %(message)s",
+    _configure_logging(
+        verbose=getattr(args, "verbose", 0),
+        quiet=getattr(args, "quiet", False),
+        log_format=getattr(args, "log_format", "text"),
     )
 
     if args.command is None:
@@ -757,6 +832,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     except ValueError as e:
         sys.stderr.write(f"error: {e}\n")
+        return 2
+    except PermissionError as e:
+        # Gated repos, Hub 401/403 after conversion by rhscope.hub,
+        # local file-permission issues. Report cleanly instead of
+        # stack-tracing.
+        sys.stderr.write(f"error: permission denied: {e}\n")
+        return 2
+    except RuntimeError as e:
+        # rhscope.hub wraps non-404 HfHubHTTPError, offline / network /
+        # token-not-configured paths as RuntimeError with user-ready
+        # messages. Let them exit cleanly.
+        sys.stderr.write(f"error: {e}\n")
+        return 2
+    except yaml.YAMLError as e:
+        # Malformed recipe YAML (bad indentation, duplicate keys with
+        # non-safe loader). yaml.YAMLError is NOT a ValueError subclass,
+        # so without this it stack-traces out of ``_cmd_run_recipe``.
+        sys.stderr.write(f"error: invalid YAML in config file: {e}\n")
+        return 2
+    except Exception as e:
+        # Last-resort handler for exception types rhscope.hub cannot
+        # normalize in-place (e.g. ``huggingface_hub.utils.HfHubHTTPError``
+        # subclasses like ``RepositoryNotFoundError`` that escape a user
+        # path we did not wrap). Keep training errors with full
+        # traceback - log them at debug level and emit a user-friendly
+        # short message that names the exception type.
+        logger.debug("CLI handler raised", exc_info=True)
+        sys.stderr.write(f"error: {type(e).__name__}: {e}\n")
         return 2
 
 

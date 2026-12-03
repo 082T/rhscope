@@ -136,3 +136,72 @@ class TestReadHubMetadata:
         monkeypatch.setattr(huggingface_hub, "hf_hub_download", _fake_download)
         meta = read_hub_metadata("rhscope/test-probe")
         assert meta.base_model == "fake/model"
+
+
+class TestPushProbeOrphanCleanup:
+    """``push_probe_to_hub`` must clean up repos it created when the upload
+    fails, and must never delete repos the user already had.
+    """
+
+    def _common_setup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_existed: bool
+    ):
+        probe = _trained_probe()
+        stem = tmp_path / "probe"
+        probe.save(stem)
+
+        calls: dict[str, list[tuple]] = {
+            "create_repo": [],
+            "delete_repo": [],
+            "create_commit": [],
+        }
+
+        import huggingface_hub
+
+        class _FakeApi:
+            def __init__(self, token=None):
+                self._token = token
+
+            def whoami(self):
+                return {"name": "fake-user"}
+
+            def repo_exists(self, *, repo_id, token=None):
+                return repo_existed
+
+            def create_commit(self, *, repo_id, operations, commit_message):
+                calls["create_commit"].append((repo_id, len(operations)))
+                raise RuntimeError("upload failed mid-flight")
+
+            def delete_repo(self, *, repo_id, token=None, missing_ok=False):
+                calls["delete_repo"].append((repo_id, missing_ok))
+
+        def _fake_create_repo(*, repo_id, private, token, exist_ok):
+            calls["create_repo"].append((repo_id, private, exist_ok))
+
+        monkeypatch.setattr(huggingface_hub, "HfApi", _FakeApi)
+        monkeypatch.setattr(huggingface_hub, "create_repo", _fake_create_repo)
+        return stem, calls
+
+    def test_upload_failure_deletes_newly_created_repo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.hub import push_probe_to_hub
+
+        stem, calls = self._common_setup(tmp_path, monkeypatch, repo_existed=False)
+        with pytest.raises(RuntimeError, match="upload failed mid-flight"):
+            push_probe_to_hub(stem, "fake-user/orphan")
+
+        assert len(calls["create_commit"]) == 1
+        assert calls["delete_repo"] == [("fake-user/orphan", True)]
+
+    def test_upload_failure_leaves_preexisting_repo_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.hub import push_probe_to_hub
+
+        stem, calls = self._common_setup(tmp_path, monkeypatch, repo_existed=True)
+        with pytest.raises(RuntimeError, match="upload failed mid-flight"):
+            push_probe_to_hub(stem, "fake-user/preexisting")
+
+        assert len(calls["create_commit"]) == 1
+        assert calls["delete_repo"] == []  # user's prior repo untouched

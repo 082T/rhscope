@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rhscope"
-version = "0.1.2"
+dynamic = ["version"]
 description = "Activation probes for reward hacking in LLM RL post-training."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -23,7 +23,7 @@ keywords = [
     "probes",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
@@ -32,10 +32,17 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "torch>=2.3,<3.0",
+    # torch>=2.4 required by ``MLPProbe.fit``'s use of
+    # ``torch.nn.init.xavier_uniform_(..., generator=rng)`` - the
+    # ``generator=`` kwarg on ``torch.nn.init.*`` landed in 2.4
+    # (pytorch/pytorch#114624). On torch==2.3 MLPProbe training raises
+    # ``TypeError: xavier_uniform_() got an unexpected keyword argument
+    # 'generator'`` at the first ``fit`` call.
+    "torch>=2.4,<3.0",
     "transformers>=4.45,<6.0",
     "safetensors>=0.4,<1.0",
     "numpy>=1.24,<3.0",
@@ -47,7 +54,14 @@ dependencies = [
 
 [project.optional-dependencies]
 trl = [
-    "trl>=0.11,<2.0",
+    # TRL went through breaking API changes between 0.11 and 1.x
+    # (``max_prompt_length`` removed, ``generation_batch_size`` added,
+    # reward-function signature tightened). Pin to a verified floor rather
+    # than letting installs resolve to whatever is latest - CI verifies
+    # 1.19 and unpinned installs previously picked up pre-1.0 TRL and
+    # silently broke ``GRPOConfig`` construction. Loosen the upper bound
+    # only once a newer major is confirmed working.
+    "trl>=1.19,<2.0",
     "peft>=0.10,<1.0",
     "accelerate>=0.30,<2.0",
 ]
@@ -57,6 +71,7 @@ wandb = ["wandb>=0.16,<1.0"]
 dev = [
     "pytest>=7.4",
     "pytest-cov>=4.1",
+    "hypothesis>=6.100",
     "ruff>=0.5",
     "mypy>=1.10",
     "pre-commit>=3.6",
@@ -77,6 +92,13 @@ Homepage      = "https://github.com/082T/rhscope"
 Documentation = "https://082t.github.io/rhscope/"
 Issues        = "https://github.com/082T/rhscope/issues"
 
+[tool.hatch.version]
+# Single source of truth for the version string. ``pyproject.toml``
+# declares ``dynamic = ["version"]`` and hatchling reads from this
+# attribute at build time. ``src/rhscope/__init__.py`` reads the
+# published metadata at import time so the two always match.
+path = "src/rhscope/_version.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/rhscope"]
 
@@ -87,6 +109,15 @@ include = [
     "LICENSE",
     "README.md",
     "pyproject.toml",
+    # Vendor the uv lock file in the sdist so a downstream ``uv sync``
+    # or ``uv pip install`` can resolve the exact transitive-dep versions
+    # the maintainer tested with. Without this, a 6-months-later reinstall
+    # resolves to whatever torch/transformers/numpy minor versions pip
+    # picks at that moment - numerical defaults in SDPA kernels, tokenizer
+    # canonicalization, and bootstrap RNG differ across minors and will
+    # silently shift AUROC numbers vs. the published artifact. Peer
+    # reviewers can lock to the published environment via the shipped file.
+    "uv.lock",
 ]
 
 # -----------------------------------------------------------------------------
@@ -193,7 +224,11 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 source = ["src/rhscope"]
-omit = ["*/cli.py", "*/__init__.py"]
+# ``__init__.py`` modules are mostly re-exports; keeping them in the
+# coverage source inflates the denominator with trivial lines. ``cli.py``
+# is now in-scope: it's a primary user-facing surface and has a dedicated
+# tests/test_cli.py.
+omit = ["*/__init__.py"]
 
 [tool.coverage.report]
 exclude_lines = [

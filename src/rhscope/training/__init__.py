@@ -8,14 +8,43 @@ from __future__ import annotations
 
 from rhscope.training.data import HackExample, load_hack_examples, split_hack_clean
 from rhscope.training.layer_select import candidate_layers
-from rhscope.training.trainer import LayerTrialResult, TrainProbeResult, train_probe
+from rhscope.training.pipeline import (
+    ExtractActs,
+    Finalize,
+    FitLayers,
+    LayerPlan,
+    LayerTrialResult,
+    ProbeCallback,
+    ProbePipeline,
+    ProbeType,
+    RunContext,
+    SplitData,
+    Stage,
+    TrainProbeConfig,
+    TrainProbeResult,
+    WhitenActivations,
+)
+from rhscope.training.trainer import load_model_for_probing, train_probe
 
 __all__ = [
+    "ExtractActs",
+    "Finalize",
+    "FitLayers",
     "HackExample",
+    "LayerPlan",
     "LayerTrialResult",
+    "ProbeCallback",
+    "ProbePipeline",
+    "ProbeType",
+    "RunContext",
+    "SplitData",
+    "Stage",
+    "TrainProbeConfig",
     "TrainProbeResult",
+    "WhitenActivations",
     "candidate_layers",
     "load_hack_examples",
+    "load_model_for_probing",
     "split_hack_clean",
     "train_probe",
 ]

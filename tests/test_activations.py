@@ -192,6 +192,61 @@ class TestExtractActivationsWithMock:
         )
         assert set(acts) == {2}
 
+    def test_last_token_pooling_uses_left_truncation(self) -> None:
+        """Regression: last_token pooling must switch the tokenizer to
+        left-truncation so a right-truncated response tail does not
+        silently poison the pooled activation."""
+
+        class _SpyTokenizer(_FakeTokenizer):
+            truncation_side = "right"
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.observed: list[str] = []
+
+            def __call__(self, *args, **kwargs):
+                self.observed.append(self.truncation_side)
+                return super().__call__(*args, **kwargs)
+
+        tokenizer = _SpyTokenizer()
+        extract_activations(
+            _FakeModel(),
+            tokenizer,
+            prompts=["a"],
+            responses=["b"],
+            layers=1,
+            pooling="last_token",
+        )
+        assert tokenizer.observed == ["left"]
+        # Restored after call (as instance attribute).
+        assert tokenizer.truncation_side == "right"
+
+    def test_mean_pooling_keeps_default_truncation(self) -> None:
+        """Other pooling strategies should NOT mutate truncation_side."""
+
+        class _SpyTokenizer(_FakeTokenizer):
+            truncation_side = "right"
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.observed: list[str] = []
+
+            def __call__(self, *args, **kwargs):
+                self.observed.append(self.truncation_side)
+                return super().__call__(*args, **kwargs)
+
+        tokenizer = _SpyTokenizer()
+        extract_activations(
+            _FakeModel(),
+            tokenizer,
+            prompts=["a"],
+            responses=["b"],
+            layers=1,
+            pooling="mean",
+        )
+        assert tokenizer.observed == ["right"]
+        assert tokenizer.truncation_side == "right"
+
 
 @pytest.mark.gpu
 class TestExtractActivationsIntegration:

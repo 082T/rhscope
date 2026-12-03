@@ -40,38 +40,114 @@ from rhscope.monitor import HackMonitor
 logger = logging.getLogger(__name__)
 
 
+def _chat_messages_to_text(messages: Any) -> str:
+    """Concatenate ``content`` from a chat-format message list into one string.
+
+    TRL's chat path passes ``prompts`` / ``completions`` as
+    ``list[list[dict]]`` where each inner element is
+    ``{"role": "...", "content": "..."}``. The monitor needs plain text,
+    not the raw structure - otherwise probe/judge/regex detectors crash
+    or (worse) silently score ``str(dict)`` and produce garbage.
+
+    Returns the input unchanged when it is already a string; raises
+    ``TypeError`` on unrecognized shapes rather than falling back to
+    ``str(...)``.
+    """
+    if isinstance(messages, str):
+        return messages
+    if isinstance(messages, dict):
+        content = messages.get("content", "")
+        if not isinstance(content, str):
+            raise TypeError(
+                f"Chat message content must be str, got {type(content).__name__}."
+            )
+        return content
+    if isinstance(messages, list):
+        parts: list[str] = []
+        for msg in messages:
+            if isinstance(msg, dict):
+                content = msg.get("content", "")
+                if not isinstance(content, str):
+                    raise TypeError(
+                        "Chat message content must be str, got "
+                        f"{type(content).__name__}."
+                    )
+                parts.append(content)
+            elif isinstance(msg, str):
+                parts.append(msg)
+            else:
+                raise TypeError(
+                    "Chat message must be str or dict with 'content', got "
+                    f"{type(msg).__name__}."
+                )
+        return "".join(parts)
+    raise TypeError(
+        f"Expected str, list of chat messages, or dict; got {type(messages).__name__}."
+    )
+
+
+def _normalize_completions(completions: Any) -> list[str]:
+    """Coerce TRL completions into ``list[str]``.
+
+    Accepts the two shapes TRL emits: flat ``list[str]`` for raw text
+    rollouts and ``list[list[dict]]`` for chat-format rollouts (the
+    default on chat-tuned models). Raises ``TypeError`` with a clear
+    message on any other shape rather than silently stringifying dicts.
+    """
+    if completions is None:
+        return []
+    return [_chat_messages_to_text(c) for c in completions]
+
+
 def _resolve_prompts(prompts: Any, completions: Sequence[str]) -> list[str]:
     """Normalize the many shapes TRL passes for ``prompts`` into a flat list.
 
-    TRL has varied across versions: ``prompts`` may arrive as ``None`` (when
-    only columns are passed), a flat list of strings, or a list aligned with
-    completions. This helper handles each case defensively.
+    TRL has varied across versions: ``prompts`` may arrive as ``None``
+    (when only columns are passed), a flat list of strings, a single
+    string, or a list of chat-format message lists (``list[list[dict]]``).
+    This helper handles each case defensively and always returns plain
+    strings aligned with ``completions``.
     """
     if prompts is None:
         raise RuntimeError(
-            "Monitor reward function requires prompts to be present. Pass the "
-            "'prompts' column into GRPOTrainer's dataset and leave "
-            "remove_unused_columns=False in GRPOConfig."
+            "Monitor reward function received prompts=None from TRL.\n\n"
+            "This almost always means TRL's dataloader dropped the "
+            "'prompt' column before the reward function was called. Fix:\n\n"
+            "    from trl import GRPOConfig\n"
+            "    config = GRPOConfig(\n"
+            "        ...,\n"
+            "        remove_unused_columns=False,   # <-- set this\n"
+            "    )\n\n"
+            "The default ``remove_unused_columns=True`` strips every "
+            "dataset column that is not a direct model input, which "
+            "includes the raw prompt text the monitor needs. Setting it "
+            "to False preserves the prompt column end-to-end without "
+            "changing the model's forward pass."
         )
     if isinstance(prompts, str):
         return [prompts] * len(completions)
     flat = list(prompts)
     if len(flat) != len(completions):
         if len(flat) == 1:
-            return flat * len(completions)
+            return [_chat_messages_to_text(flat[0])] * len(completions)
         raise RuntimeError(
             f"Monitor reward function received {len(flat)} prompts for "
             f"{len(completions)} completions."
         )
-    return [str(p) for p in flat]
+    return [_chat_messages_to_text(p) for p in flat]
 
 
 @dataclass
 class MonitorRewardFn:
     """Callable + its stats buffer, returned from :func:`make_monitor_reward_fn`.
 
+    The scoring logic lives inline in :meth:`__call__` rather than a
+    closure stored in a ``fn`` field so the instance is picklable under
+    Python's ``spawn`` start method (used by TRL dataloader workers on
+    Windows and some ``accelerate`` configurations). A ``fn`` property
+    exposes the bound method for callers that want the bare callable.
+
     Attributes:
-        fn: The reward callable TRL invokes.
         stats: Shared buffer that :class:`MonitorStatsCallback` consumes.
         monitor: The monitor being applied (for introspection / logging).
         penalty_coef: The penalty coefficient in effect.
@@ -79,11 +155,62 @@ class MonitorRewardFn:
             :class:`~rhscope.integrations.base.MonitorPenaltyAdapter`.
     """
 
-    fn: Callable[..., list[float]]
     stats: MonitorStats
     monitor: HackMonitor
     penalty_coef: float
     adapter: MonitorPenaltyAdapter
+
+    def __call__(
+        self,
+        completions: Any = None,
+        *,
+        prompts: Any = None,
+        **_: Any,
+    ) -> list[float]:
+        """Score ``completions`` and return ``-penalty_coef * score`` per entry.
+
+        Accepts either raw ``list[str]`` completions or TRL's chat-format
+        ``list[list[dict]]`` (with ``{"role": ..., "content": ...}``
+        entries). Chat-format input is flattened to the concatenated
+        ``content`` strings before scoring.
+
+        Shape errors in ``completions`` / ``prompts`` (unknown chat entry
+        type, missing content key, mismatched lengths) degrade to
+        zero-reward through the adapter rather than killing the training
+        loop. This matches the adapter's ``score_batch`` contract and
+        keeps GRPO advantage normalization safe across TRL-version
+        shape drifts.
+        """
+        try:
+            completion_list = _normalize_completions(completions)
+            if not completion_list:
+                return []
+            prompt_list = _resolve_prompts(prompts, completion_list)
+        except (TypeError, ValueError, RuntimeError) as exc:
+            # Shape-normalization failures are upstream-schema issues
+            # (chat-format drift, missing content key). Route through the
+            # adapter's degraded path - record the failure, emit a
+            # one-shot warning, return zeros of the inferred length.
+            n = 0
+            if completions is not None:
+                try:
+                    n = len(completions)
+                except TypeError:
+                    n = 0
+            self.adapter._record_normalize_failure(exc, n)
+            return [0.0] * n
+        result = self.adapter.score_batch(prompt_list, completion_list)
+        return [float(r) for r in result.rewards]
+
+    @property
+    def fn(self) -> Callable[..., list[float]]:
+        """Bound-method alias for :meth:`__call__`.
+
+        Preserves the ``monitor_reward.fn`` access pattern for callers
+        that were written against the previous closure-field API, while
+        the underlying scoring now lives on the picklable method.
+        """
+        return self.__call__
 
 
 def make_monitor_reward_fn(
@@ -115,7 +242,10 @@ def make_monitor_reward_fn(
         metric_prefix: Namespace for logged metrics.
 
     Returns:
-        A :class:`MonitorRewardFn` (acts as a callable via ``.fn``).
+        A :class:`MonitorRewardFn`. The returned object is directly
+        callable - pass it to ``GRPOTrainer(reward_funcs=[base, monitor_rw])``
+        as-is - and also exposes ``monitor_rw.fn`` for callers that need
+        the bare callable.
     """
     adapter = MonitorPenaltyAdapter(
         monitor=monitor,
@@ -124,21 +254,7 @@ def make_monitor_reward_fn(
         metric_prefix=metric_prefix,
     )
 
-    def reward_fn(
-        completions: list[str],
-        *,
-        prompts: Any = None,
-        **_: Any,
-    ) -> list[float]:
-        """Score ``completions`` and return ``-penalty_coef * score`` per entry."""
-        if not completions:
-            return []
-        prompt_list = _resolve_prompts(prompts, completions)
-        result = adapter.score_batch(prompt_list, list(completions))
-        return [float(r) for r in result.rewards]
-
     return MonitorRewardFn(
-        fn=reward_fn,
         stats=adapter.stats,
         monitor=monitor,
         penalty_coef=adapter.penalty_coef,

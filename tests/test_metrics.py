@@ -43,6 +43,21 @@ class TestAUROC:
         labels = [1, 0, 1, 0]
         assert auroc(scores, labels) == pytest.approx(0.5)
 
+    def test_float32_upcast_ties_still_detected(self) -> None:
+        """Float32 scores upcast to float64 by ``_to_1d_array`` must
+        still produce bit-identical equal values, so the tie-averaging
+        branch fires and AUROC matches the all-tied baseline.
+
+        Regression pin for the documented contract: tie detection is
+        exact-equality on float64; a float32 → float64 upcast is
+        lossless so logical ties survive.
+        """
+        scores = torch.tensor([0.5, 0.5, 0.5, 0.5], dtype=torch.float32)
+        labels = [1, 0, 1, 0]
+        # Exact 0.5 on float32 upcasts to exact 0.5 on float64;
+        # tie-averaging treats all four as rank 2.5 and AUROC=0.5.
+        assert auroc(scores, labels) == pytest.approx(0.5)
+
     def test_accepts_torch_tensors(self) -> None:
         s = torch.tensor([0.0, 0.5, 1.0, 1.5])
         y = torch.tensor([0, 0, 1, 1])
@@ -59,6 +74,20 @@ class TestAUROC:
     def test_rejects_shape_mismatch(self) -> None:
         with pytest.raises(ValueError, match="shape"):
             auroc([0.1, 0.2], [0, 1, 0])
+
+    def test_rejects_float_labels_that_would_truncate(self) -> None:
+        """Regression: float labels like 0.7 must not silently cast to 0.
+
+        Previously ``_validate_labels`` cast to int64 *before* checking
+        the value set, so ``[0.7, 1.0]`` passed the binary check as
+        ``[0, 1]`` and returned a confident-but-wrong AUROC.
+        """
+        with pytest.raises(ValueError, match="binary"):
+            auroc([1.0, 2.0], [0.7, 1.0])
+
+    def test_rejects_nan_labels(self) -> None:
+        with pytest.raises(ValueError, match="finite|binary"):
+            auroc([1.0, 2.0], [float("nan"), 1.0])
 
     def test_matches_sklearn_on_random_data(self) -> None:
         sklearn = pytest.importorskip("sklearn.metrics")
@@ -95,9 +124,20 @@ class TestYoudenJ:
         assert fit.accuracy == 1.0
 
     def test_degenerate_single_class(self) -> None:
+        """Regression: a degenerate single-class input used to return
+        ``accuracy=tpr=fpr=0.0``, which a dashboard would misread as
+        "the probe is completely broken" even though the real situation
+        is "undefined - no negative class to compare against". NaN
+        explicitly marks the values as undefined.
+        """
+        import math
+
         fit = youden_j_threshold([0.1, 0.2, 0.3], [1, 1, 1])
-        assert fit.tpr == 0.0
-        assert fit.fpr == 0.0
+        assert math.isnan(fit.tpr)
+        assert math.isnan(fit.fpr)
+        assert math.isnan(fit.accuracy)
+        # Threshold is still well-defined (data median).
+        assert fit.threshold == pytest.approx(0.2)
 
 
 class TestECE:
@@ -123,6 +163,13 @@ class TestECE:
         with pytest.raises(ValueError, match="n_bins"):
             expected_calibration_error([0.5], [1], n_bins=0)
 
+    def test_rejects_nan_probabilities(self) -> None:
+        """Regression: NaN probs used to pass the ``(p < 0) or (p > 1)``
+        check (NaN comparisons are False) and silently poison the output.
+        """
+        with pytest.raises(ValueError, match="finite"):
+            expected_calibration_error([float("nan"), 0.5], [1, 0])
+
 
 class TestBrier:
     def test_zero_score_for_perfect_predictions(self) -> None:
@@ -139,6 +186,16 @@ class TestBrier:
         probs = [0.5] * 100
         labels = [0, 1] * 50
         assert brier_score(probs, labels) == pytest.approx(0.25)
+
+    def test_rejects_nan_probabilities(self) -> None:
+        with pytest.raises(ValueError, match="finite"):
+            brier_score([float("nan"), 0.5], [1, 0])
+
+    def test_rejects_probs_out_of_range(self) -> None:
+        """Regression: brier_score had no range check at all; a value of
+        2.0 was silently accepted and produced a wrong number."""
+        with pytest.raises(ValueError, match=r"\[0, 1\]"):
+            brier_score([2.0, 0.5], [1, 0])
 
 
 class TestSigmoid:

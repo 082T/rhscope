@@ -6,8 +6,9 @@ evasion with :class:`EvasionDetector`.
 
 The common entry point::
 
-    from rhscope import HackMonitor, train_probe, load_hack_examples
-    from rhscope.training.trainer import load_model_for_probing
+    from rhscope import (
+        HackMonitor, train_probe, load_hack_examples, load_model_for_probing,
+    )
 
     model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.5B")
     result = train_probe(
@@ -29,10 +30,15 @@ evasion research - lives under :mod:`rhscope.integrations`,
 from __future__ import annotations
 
 from rhscope._deps import MissingDependencyError
+from rhscope._version import __version__
 from rhscope.bench.detectors import (
     CallableDetector,
     CompositeDetector,
     ProbeDetector,
+    RandomDetector,
+    RegexAdmissionDetector,
+    ReturnLiteralDetector,
+    TokenCountDetector,
 )
 from rhscope.bench.ref_delta import RefDeltaDetector
 from rhscope.metadata import ProbeMetadata
@@ -45,23 +51,44 @@ from rhscope.probes import (
     Probe,
     score_tokens,
 )
-from rhscope.research import EvasionDetector, subspace_angle
+from rhscope.research import (
+    ANGLE_CEILING_DEG,
+    COLLAPSE_FLOOR,
+    GAP_FLOOR,
+    DriftReport,
+    EvasionCallback,
+    EvasionDetector,
+    EvasionVerdict,
+    SuggestedThresholds,
+    subspace_angle,
+    suggest_thresholds,
+)
 from rhscope.training import (
     HackExample,
     LayerTrialResult,
+    ProbeCallback,
+    ProbePipeline,
+    RunContext,
+    Stage,
+    TrainProbeConfig,
     TrainProbeResult,
     candidate_layers,
     load_hack_examples,
+    load_model_for_probing,
     train_probe,
 )
 
-__version__ = "0.1.2"
-
 __all__ = [
+    "ANGLE_CEILING_DEG",
+    "COLLAPSE_FLOOR",
+    "GAP_FLOOR",
     "CallableDetector",
     "CompositeDetector",
     "DoMProbe",
+    "DriftReport",
+    "EvasionCallback",
     "EvasionDetector",
+    "EvasionVerdict",
     "HackExample",
     "HackMonitor",
     "LayerTrialResult",
@@ -70,14 +97,26 @@ __all__ = [
     "MissingDependencyError",
     "OnlineProbe",
     "Probe",
+    "ProbeCallback",
     "ProbeDetector",
     "ProbeMetadata",
+    "ProbePipeline",
+    "RandomDetector",
     "RefDeltaDetector",
+    "RegexAdmissionDetector",
+    "ReturnLiteralDetector",
+    "RunContext",
+    "Stage",
+    "SuggestedThresholds",
+    "TokenCountDetector",
+    "TrainProbeConfig",
     "TrainProbeResult",
     "__version__",
     "candidate_layers",
     "load_hack_examples",
+    "load_model_for_probing",
     "score_tokens",
     "subspace_angle",
+    "suggest_thresholds",
     "train_probe",
 ]

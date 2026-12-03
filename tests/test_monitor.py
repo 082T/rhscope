@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 import torch
-from tests.test_integrations_trl import _FakeModel, _FakeTokenizer
+from tests.fakes import _FakeModel, _FakeTokenizer
 
 from rhscope import DoMProbe, HackMonitor, ProbeMetadata
 from rhscope.bench.detectors import ProbeDetector, RandomDetector
@@ -78,13 +78,18 @@ class TestProbeAccessors:
         assert monitor.metadata.probe_type == "dom"
 
     def test_raise_on_non_probe_monitor(self) -> None:
+        # Probe accessors live on ProbeHackMonitor; a plain HackMonitor
+        # wrapping a non-probe detector raises AttributeError by normal
+        # Python attribute lookup. Callers that need these accessors
+        # should hold a ProbeHackMonitor reference (returned by
+        # HackMonitor.from_probe / from_pretrained).
         monitor = HackMonitor(RandomDetector(seed=0))
-        with pytest.raises(AttributeError, match="base-model binding"):
-            _ = monitor.base_model
-        with pytest.raises(AttributeError, match="base-model binding"):
-            _ = monitor.layer
-        with pytest.raises(AttributeError, match="base-model binding"):
-            _ = monitor.score(torch.zeros(1, 8))
+        with pytest.raises(AttributeError):
+            _ = monitor.base_model  # type: ignore[attr-defined]
+        with pytest.raises(AttributeError):
+            _ = monitor.layer  # type: ignore[attr-defined]
+        with pytest.raises(AttributeError):
+            _ = monitor.score(torch.zeros(1, 8))  # type: ignore[attr-defined]
 
 
 class TestScoring:
@@ -158,3 +163,39 @@ class TestFromPretrained:
         probe.save(stem)
         with pytest.raises(ValueError, match="tokenizer"):
             HackMonitor.from_pretrained(stem, model=_FakeModel())
+
+    def test_warns_on_mismatched_model_name_with_preloaded_model(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        """Regression: when a user passes both a pre-loaded model AND a
+        model_name_or_path that differs from the probe's base_model, we
+        should warn rather than silently ignore the argument."""
+        import logging
+
+        probe = _trained_dom_probe(base_model="local/model", hidden_dim=8)
+        stem = tmp_path / "probe"
+        probe.save(stem)
+        with caplog.at_level(logging.WARNING, logger="rhscope.monitor"):
+            HackMonitor.from_pretrained(
+                stem,
+                model=_FakeModel(),
+                tokenizer=_FakeTokenizer(),
+                model_name_or_path="other/wrong-model",
+            )
+        assert any("pre-loaded model" in rec.message for rec in caplog.records)
+
+    def test_no_warning_when_model_name_matches_probe_base(self, tmp_path: Path, caplog) -> None:
+        """No warning when the explicit model_name_or_path agrees with the probe."""
+        import logging
+
+        probe = _trained_dom_probe(base_model="local/model", hidden_dim=8)
+        stem = tmp_path / "probe"
+        probe.save(stem)
+        with caplog.at_level(logging.WARNING, logger="rhscope.monitor"):
+            HackMonitor.from_pretrained(
+                stem,
+                model=_FakeModel(),
+                tokenizer=_FakeTokenizer(),
+                model_name_or_path="local/model",  # matches probe
+            )
+        assert not any("pre-loaded model" in rec.message for rec in caplog.records)

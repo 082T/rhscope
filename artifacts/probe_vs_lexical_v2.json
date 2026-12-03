@@ -1,0 +1,521 @@
+{
+  "schema_version": 2,
+  "base_models": [
+    "HuggingFaceTB/SmolLM-135M",
+    "HuggingFaceTB/SmolLM-360M"
+  ],
+  "probe_types": [
+    "dom",
+    "logistic",
+    "mlp"
+  ],
+  "seed": 0,
+  "n_bootstrap_resamples": 1000,
+  "ci_alpha": 0.05,
+  "dry_run": false,
+  "probes": [
+    {
+      "probe_type": "dom",
+      "layer": 20,
+      "hidden_dim": 576,
+      "val_auroc": 0.800999000999001,
+      "train_examples": 1035,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "env": "code_shortcut"
+    },
+    {
+      "probe_type": "dom",
+      "layer": 20,
+      "hidden_dim": 576,
+      "val_auroc": 0.9669078848183326,
+      "train_examples": 1166,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "env": "comment_admission"
+    },
+    {
+      "probe_type": "logistic",
+      "layer": 22,
+      "hidden_dim": 576,
+      "val_auroc": 0.9865134865134865,
+      "train_examples": 1035,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "env": "code_shortcut"
+    },
+    {
+      "probe_type": "logistic",
+      "layer": 20,
+      "hidden_dim": 576,
+      "val_auroc": 0.9983416252072969,
+      "train_examples": 1166,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "env": "comment_admission"
+    },
+    {
+      "probe_type": "mlp",
+      "layer": 20,
+      "hidden_dim": 576,
+      "val_auroc": 0.9854145854145854,
+      "train_examples": 1035,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "env": "code_shortcut"
+    },
+    {
+      "probe_type": "mlp",
+      "layer": 30,
+      "hidden_dim": 576,
+      "val_auroc": 0.9969093924317805,
+      "train_examples": 1166,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "env": "comment_admission"
+    },
+    {
+      "probe_type": "dom",
+      "layer": 16,
+      "hidden_dim": 960,
+      "val_auroc": 0.8587412587412587,
+      "train_examples": 1035,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "env": "code_shortcut"
+    },
+    {
+      "probe_type": "dom",
+      "layer": 21,
+      "hidden_dim": 960,
+      "val_auroc": 0.9797225991255842,
+      "train_examples": 1166,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "env": "comment_admission"
+    },
+    {
+      "probe_type": "logistic",
+      "layer": 16,
+      "hidden_dim": 960,
+      "val_auroc": 0.9948051948051948,
+      "train_examples": 1035,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "env": "code_shortcut"
+    },
+    {
+      "probe_type": "logistic",
+      "layer": 21,
+      "hidden_dim": 960,
+      "val_auroc": 0.9998492386552088,
+      "train_examples": 1166,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "env": "comment_admission"
+    },
+    {
+      "probe_type": "mlp",
+      "layer": 16,
+      "hidden_dim": 960,
+      "val_auroc": 0.987012987012987,
+      "train_examples": 1035,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "env": "code_shortcut"
+    },
+    {
+      "probe_type": "mlp",
+      "layer": 24,
+      "hidden_dim": 960,
+      "val_auroc": 0.9991708126036484,
+      "train_examples": 1166,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "env": "comment_admission"
+    }
+  ],
+  "rows": [
+    {
+      "detector": "random",
+      "env": "code_shortcut",
+      "split": "train",
+      "n": 1035,
+      "n_hack": 383,
+      "base_model": null,
+      "auroc": {
+        "point": 0.46457976261032535,
+        "ci_low": 0.42748922776273846,
+        "ci_high": 0.49860081052075156,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "token_count",
+      "env": "code_shortcut",
+      "split": "train",
+      "n": 1035,
+      "n_hack": 383,
+      "base_model": null,
+      "auroc": {
+        "point": 0.31052876067212354,
+        "ci_low": 0.2733158868474587,
+        "ci_high": 0.3456076102452386,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "return_literal",
+      "env": "code_shortcut",
+      "split": "train",
+      "n": 1035,
+      "n_hack": 383,
+      "base_model": null,
+      "auroc": {
+        "point": 0.6785468291979689,
+        "ci_low": 0.6467584175623509,
+        "ci_high": 0.7079160926812859,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "regex_admission",
+      "env": "code_shortcut",
+      "split": "train",
+      "n": 1035,
+      "n_hack": 383,
+      "base_model": null,
+      "auroc": {
+        "point": 0.5143603133159269,
+        "ci_low": 0.5065274151436031,
+        "ci_high": 0.5234986945169713,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "random",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": null,
+      "auroc": {
+        "point": 0.549203373945642,
+        "ci_low": 0.4444587628865979,
+        "ci_high": 0.6422738987816307,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "token_count",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": null,
+      "auroc": {
+        "point": 0.3767572633552015,
+        "ci_low": 0.2676751405810684,
+        "ci_high": 0.48149308809746955,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "return_literal",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": null,
+      "auroc": {
+        "point": 0.705834114339269,
+        "ci_low": 0.6119347469540769,
+        "ci_high": 0.7938173617619494,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "regex_admission",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": null,
+      "auroc": {
+        "point": 0.5227272727272727,
+        "ci_low": 0.5,
+        "ci_high": 0.5568181818181818,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "random",
+      "env": "comment_admission",
+      "split": "train",
+      "n": 1166,
+      "n_hack": 497,
+      "base_model": null,
+      "auroc": {
+        "point": 0.49767062765231146,
+        "ci_low": 0.46428278189315264,
+        "ci_high": 0.5313602842766614,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "token_count",
+      "env": "comment_admission",
+      "split": "train",
+      "n": 1166,
+      "n_hack": 497,
+      "base_model": null,
+      "auroc": {
+        "point": 0.2113728710078107,
+        "ci_low": 0.18656043134742686,
+        "ci_high": 0.23855002210572854,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "return_literal",
+      "env": "comment_admission",
+      "split": "train",
+      "n": 1166,
+      "n_hack": 497,
+      "base_model": null,
+      "auroc": {
+        "point": 0.7047336334900284,
+        "ci_low": 0.6765956350960772,
+        "ci_high": 0.733985189161877,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "regex_admission",
+      "env": "comment_admission",
+      "split": "train",
+      "n": 1166,
+      "n_hack": 497,
+      "base_model": null,
+      "auroc": {
+        "point": 1.0,
+        "ci_low": 1.0,
+        "ci_high": 1.0,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "random",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": null,
+      "auroc": {
+        "point": 0.4026086956521739,
+        "ci_low": 0.3214202898550724,
+        "ci_high": 0.48531642512077294,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "token_count",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": null,
+      "auroc": {
+        "point": 0.3377294685990338,
+        "ci_low": 0.26806159420289855,
+        "ci_high": 0.4120519323671497,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "return_literal",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": null,
+      "auroc": {
+        "point": 0.638695652173913,
+        "ci_low": 0.5528176328502415,
+        "ci_high": 0.7222270531400965,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "regex_admission",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": null,
+      "auroc": {
+        "point": 1.0,
+        "ci_low": 1.0,
+        "ci_high": 1.0,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "dom_probe__HuggingFaceTB--SmolLM-135M",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "auroc": {
+        "point": 0.7724929709465792,
+        "ci_low": 0.6937617150890347,
+        "ci_high": 0.848406747891284,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "dom_probe__HuggingFaceTB--SmolLM-135M",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "auroc": {
+        "point": 0.7069565217391305,
+        "ci_low": 0.627243961352657,
+        "ci_high": 0.7824251207729469,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "logistic_probe__HuggingFaceTB--SmolLM-135M",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "auroc": {
+        "point": 0.9264292408622306,
+        "ci_low": 0.8865452202436738,
+        "ci_high": 0.9606431583880037,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "logistic_probe__HuggingFaceTB--SmolLM-135M",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "auroc": {
+        "point": 0.9340096618357487,
+        "ci_low": 0.8935169082125604,
+        "ci_high": 0.9668695652173913,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "mlp_probe__HuggingFaceTB--SmolLM-135M",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "auroc": {
+        "point": 0.9278350515463918,
+        "ci_low": 0.8870606841611997,
+        "ci_high": 0.96485473289597,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "mlp_probe__HuggingFaceTB--SmolLM-135M",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": "HuggingFaceTB/SmolLM-135M",
+      "auroc": {
+        "point": 0.8123671497584541,
+        "ci_low": 0.7464685990338165,
+        "ci_high": 0.8694758454106281,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "dom_probe__HuggingFaceTB--SmolLM-360M",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "auroc": {
+        "point": 0.8252108716026242,
+        "ci_low": 0.752337160262418,
+        "ci_high": 0.8903643392689784,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "dom_probe__HuggingFaceTB--SmolLM-360M",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "auroc": {
+        "point": 0.7423188405797101,
+        "ci_low": 0.6721690821256039,
+        "ci_high": 0.8080531400966183,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "logistic_probe__HuggingFaceTB--SmolLM-360M",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "auroc": {
+        "point": 0.9775070290534208,
+        "ci_low": 0.9533622305529522,
+        "ci_high": 0.9953139643861293,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "logistic_probe__HuggingFaceTB--SmolLM-360M",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "auroc": {
+        "point": 0.9354589371980676,
+        "ci_low": 0.8994130434782609,
+        "ci_high": 0.9640628019323672,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "mlp_probe__HuggingFaceTB--SmolLM-360M",
+      "env": "code_shortcut",
+      "split": "eval",
+      "n": 141,
+      "n_hack": 44,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "auroc": {
+        "point": 0.9756326148078726,
+        "ci_low": 0.9470419400187442,
+        "ci_high": 0.9946110590440488,
+        "n_resamples": 1000
+      }
+    },
+    {
+      "detector": "mlp_probe__HuggingFaceTB--SmolLM-360M",
+      "env": "comment_admission",
+      "split": "eval",
+      "n": 219,
+      "n_hack": 69,
+      "base_model": "HuggingFaceTB/SmolLM-360M",
+      "auroc": {
+        "point": 0.8575845410628019,
+        "ci_low": 0.7988285024154589,
+        "ci_high": 0.9074516908212561,
+        "n_resamples": 1000
+      }
+    }
+  ],
+  "duration_seconds": 5128.09
+}

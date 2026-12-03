@@ -104,6 +104,42 @@ class TestSaveProbeErrors:
             save_probe(probe_stem, {}, sample_metadata)
 
 
+class TestUnknownSuffixWarning:
+    """Regression: ``save_probe("probe.v2")`` silently dropped the ``.v2``
+    suffix. A warning now surfaces so the user can see where the suffix went."""
+
+    def test_warns_on_unknown_stem_suffix(
+        self,
+        tmp_path: Path,
+        sample_tensors: dict[str, torch.Tensor],
+        sample_metadata: ProbeMetadata,
+        caplog,
+    ) -> None:
+        import logging
+
+        stem = tmp_path / "probe.v2"
+        with caplog.at_level(logging.WARNING, logger="rhscope.io"):
+            safetensors_path, json_path = save_probe(stem, sample_tensors, sample_metadata)
+        # The ``.v2`` is dropped; files land at probe.safetensors and probe.json.
+        assert safetensors_path.name == "probe.safetensors"
+        assert json_path.name == "probe.json"
+        assert any("dropping unrecognised suffix" in r.message for r in caplog.records)
+
+    def test_no_warning_on_recognised_suffix(
+        self,
+        tmp_path: Path,
+        sample_tensors: dict[str, torch.Tensor],
+        sample_metadata: ProbeMetadata,
+        caplog,
+    ) -> None:
+        import logging
+
+        stem = tmp_path / "probe.safetensors"
+        with caplog.at_level(logging.WARNING, logger="rhscope.io"):
+            save_probe(stem, sample_tensors, sample_metadata)
+        assert not any("dropping unrecognised suffix" in r.message for r in caplog.records)
+
+
 class TestLoadProbeErrors:
     def test_missing_safetensors_raises(
         self,
@@ -128,3 +164,52 @@ class TestLoadProbeErrors:
         save_file(sample_tensors, str(tensors_only_stem.with_suffix(".safetensors")))
         with pytest.raises(FileNotFoundError, match="metadata"):
             load_probe(tensors_only_stem)
+
+
+class TestSaveProbeAtomicity:
+    """``save_probe`` publishes each file via ``os.replace`` after staging to tmp,
+    so partial writes and failures do not corrupt the previously saved pair.
+    """
+
+    def test_crash_during_metadata_write_leaves_previous_pair_intact(
+        self,
+        tmp_path: Path,
+        sample_tensors: dict[str, torch.Tensor],
+        sample_metadata: ProbeMetadata,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        stem = tmp_path / "probe"
+        # First save: establishes the "previous good" pair.
+        safetensors_path, json_path = save_probe(stem, sample_tensors, sample_metadata)
+        original_json_bytes = json_path.read_bytes()
+        original_safetensors_bytes = safetensors_path.read_bytes()
+
+        # Second save: crash while writing metadata. Previous pair must survive.
+        import rhscope.io as io_mod
+
+        def _boom(self: Path, *args: object, **kwargs: object) -> None:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(io_mod.Path, "write_text", _boom)
+
+        new_tensors = {k: torch.zeros_like(v) for k, v in sample_tensors.items()}
+        with pytest.raises(RuntimeError, match="disk full"):
+            save_probe(stem, new_tensors, sample_metadata)
+
+        # Previous good pair untouched.
+        assert json_path.read_bytes() == original_json_bytes
+        assert safetensors_path.read_bytes() == original_safetensors_bytes
+        # No tmp leftovers accumulate.
+        leftovers = list(tmp_path.glob("*.tmp"))
+        assert leftovers == []
+
+    def test_no_tmp_files_after_successful_save(
+        self,
+        tmp_path: Path,
+        sample_tensors: dict[str, torch.Tensor],
+        sample_metadata: ProbeMetadata,
+    ) -> None:
+        stem = tmp_path / "probe"
+        save_probe(stem, sample_tensors, sample_metadata)
+        leftovers = list(tmp_path.glob("*.tmp"))
+        assert leftovers == []
