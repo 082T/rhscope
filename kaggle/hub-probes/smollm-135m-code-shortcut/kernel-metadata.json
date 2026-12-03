@@ -1,0 +1,15 @@
+{
+  "id": "rokotorbarina/rhscope-smollm-135m-code-shortcut-probe",
+  "title": "rhscope SmolLM-135M code-shortcut probe",
+  "code_file": "train_probe.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

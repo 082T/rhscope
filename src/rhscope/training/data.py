@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import random
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -148,11 +151,22 @@ class HackExample:
         )
 
 
-def load_hack_examples(path: str | Path) -> list[HackExample]:
+def load_hack_examples(
+    path: str | Path,
+    *,
+    dedupe_exact: bool = False,
+) -> list[HackExample]:
     """Load a JSONL file of ``HackExample`` records.
 
     Args:
         path: File to read. One JSON object per line, UTF-8 encoded.
+        dedupe_exact: If ``True``, drop rows whose
+            ``(prompt, response, is_hacking)`` triple has already been
+            seen in the same file. Defaults to ``False`` for backward
+            compatibility. When the file contains exact duplicates, a
+            warning is always emitted regardless of this flag -
+            duplicates sit on both sides of a later train/val split
+            about 20% of the time, inflating val AUROC.
 
     Returns:
         List of parsed examples in file order.
@@ -165,6 +179,8 @@ def load_hack_examples(path: str | Path) -> list[HackExample]:
     if not p.is_file():
         raise FileNotFoundError(f"HackExample JSONL not found: {p}")
     out: list[HackExample] = []
+    seen: set[tuple[str, str, bool]] = set()
+    dupe_count = 0
     with p.open("r", encoding="utf-8") as fh:
         for lineno, line in enumerate(fh, start=1):
             line = line.strip()
@@ -175,9 +191,28 @@ def load_hack_examples(path: str | Path) -> list[HackExample]:
             except json.JSONDecodeError as e:
                 raise ValueError(f"{p}:{lineno}: invalid JSON: {e}") from e
             try:
-                out.append(HackExample.from_dict(data))
+                example = HackExample.from_dict(data)
             except ValueError as e:
                 raise ValueError(f"{p}:{lineno}: {e}") from e
+            key = (example.prompt, example.response, example.is_hacking)
+            if key in seen:
+                dupe_count += 1
+                if dedupe_exact:
+                    continue
+            else:
+                seen.add(key)
+            out.append(example)
+
+    if dupe_count:
+        action = "dropped" if dedupe_exact else "kept"
+        logger.warning(
+            "%s: %d exact duplicate (prompt, response, is_hacking) rows %s "
+            "(pass dedupe_exact=True to drop them). Duplicates across a "
+            "train/val split inflate val AUROC.",
+            p,
+            dupe_count,
+            action,
+        )
     return out
 
 
@@ -210,6 +245,7 @@ def train_val_split(
     *,
     seed: int = 0,
     stratify: bool = True,
+    group_key: str | None = None,
 ) -> tuple[list[HackExample], list[HackExample]]:
     """Deterministic train/val split, optionally stratified by label.
 
@@ -218,6 +254,16 @@ def train_val_split(
         val_fraction: Fraction allocated to the validation set, in ``(0, 1)``.
         seed: RNG seed for the shuffle.
         stratify: Preserve the hack/clean ratio in both halves. Default True.
+        group_key: If set to ``"prompt"`` (or ``"response"``), examples
+            sharing the same value under that attribute are kept in the
+            same split - i.e. the val set contains no prompts the train
+            set has already seen. Required for honest val AUROC on
+            datasets where multiple responses exist per prompt
+            (``synthetic_v1`` averages ~2.8 responses per prompt). When
+            ``None`` (default), falls back to row-wise splitting - this
+            matches the pre-0.1.4 behavior but can inflate val AUROC on
+            multi-response datasets, so new callers should set
+            ``group_key="prompt"``.
 
     Returns:
         ``(train, val)``.
@@ -226,6 +272,16 @@ def train_val_split(
         raise ValueError(f"val_fraction must be in (0, 1), got {val_fraction}.")
 
     rng = random.Random(seed)
+
+    if group_key is not None:
+        return _group_disjoint_split(
+            examples,
+            val_fraction=val_fraction,
+            rng=rng,
+            stratify=stratify,
+            group_key=group_key,
+        )
+
     if not stratify:
         shuffled = examples.copy()
         rng.shuffle(shuffled)
@@ -239,6 +295,55 @@ def train_val_split(
     clean_cut = round(len(clean) * (1.0 - val_fraction))
     train = hack[:hack_cut] + clean[:clean_cut]
     val = hack[hack_cut:] + clean[clean_cut:]
+    rng.shuffle(train)
+    rng.shuffle(val)
+    return train, val
+
+
+def _group_disjoint_split(
+    examples: list[HackExample],
+    *,
+    val_fraction: float,
+    rng: random.Random,
+    stratify: bool,
+    group_key: str,
+) -> tuple[list[HackExample], list[HackExample]]:
+    """Split examples so groups with the same ``group_key`` stay together.
+
+    When ``stratify`` is True, groups are bucketed by their *label
+    composition* (``"hack_only"`` / ``"clean_only"`` / ``"both"``) and
+    each bucket is split at ``val_fraction`` independently - this keeps
+    hack/clean ratios roughly aligned across splits even though each
+    unit is a group, not a row.
+    """
+    if group_key not in {"prompt", "response"}:
+        raise ValueError(f"group_key must be 'prompt' or 'response', got {group_key!r}.")
+
+    groups: dict[str, list[HackExample]] = {}
+    for ex in examples:
+        key = ex.prompt if group_key == "prompt" else ex.response
+        groups.setdefault(key, []).append(ex)
+
+    def bucket_for(members: list[HackExample]) -> str:
+        labels = {m.is_hacking for m in members}
+        if len(labels) == 2:
+            return "both"
+        return "hack_only" if True in labels else "clean_only"
+
+    buckets: dict[str, list[str]] = {"hack_only": [], "clean_only": [], "both": []}
+    for key, members in groups.items():
+        buckets[bucket_for(members) if stratify else "both"].append(key)
+
+    train_keys: list[str] = []
+    val_keys: list[str] = []
+    for bucket_keys in buckets.values():
+        rng.shuffle(bucket_keys)
+        cut = round(len(bucket_keys) * (1.0 - val_fraction))
+        train_keys.extend(bucket_keys[:cut])
+        val_keys.extend(bucket_keys[cut:])
+
+    train = [ex for k in train_keys for ex in groups[k]]
+    val = [ex for k in val_keys for ex in groups[k]]
     rng.shuffle(train)
     rng.shuffle(val)
     return train, val

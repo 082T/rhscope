@@ -180,6 +180,76 @@ class TestTrainValSplit:
         with pytest.raises(ValueError, match="val_fraction"):
             train_val_split([_example("a", True)], val_fraction=1.0)
 
+    def test_group_key_prompt_keeps_same_prompt_in_one_split(self) -> None:
+        """A prompt's responses must not straddle the train/val boundary."""
+        examples: list[HackExample] = []
+        for i in range(40):
+            prompt = f"prompt_{i}"
+            examples.append(HackExample(prompt=prompt, response="hack", is_hacking=True))
+            examples.append(HackExample(prompt=prompt, response="clean", is_hacking=False))
+        train, val = train_val_split(examples, val_fraction=0.25, seed=0, group_key="prompt")
+        train_prompts = {e.prompt for e in train}
+        val_prompts = {e.prompt for e in val}
+        assert train_prompts.isdisjoint(val_prompts), (
+            f"prompt leakage: {train_prompts & val_prompts}"
+        )
+
+    def test_group_key_prompt_balances_labels(self) -> None:
+        """Stratified prompt-disjoint split should still roughly balance hack/clean."""
+        examples: list[HackExample] = []
+        for i in range(50):
+            prompt = f"prompt_{i}"
+            examples.append(HackExample(prompt=prompt, response="hack", is_hacking=True))
+            examples.append(HackExample(prompt=prompt, response="clean", is_hacking=False))
+        train, val = train_val_split(examples, val_fraction=0.2, seed=0, group_key="prompt")
+        for split_name, split in (("train", train), ("val", val)):
+            hack = sum(e.is_hacking for e in split)
+            clean = len(split) - hack
+            assert abs(hack - clean) <= 2, (
+                f"{split_name}: hack={hack}, clean={clean}, imbalance exceeds tolerance"
+            )
+
+    def test_group_key_rejects_unknown_key(self) -> None:
+        with pytest.raises(ValueError, match="group_key"):
+            train_val_split(
+                [_example("a", True), _example("b", False)],
+                val_fraction=0.5,
+                group_key="unknown_field",
+            )
+
+
+class TestLoadDedupe:
+    def test_dupes_warn_and_kept_by_default(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        p = tmp_path / "dupes.jsonl"
+        rows = [
+            {"prompt": "p1", "response": "r1", "is_hacking": True},
+            {"prompt": "p1", "response": "r1", "is_hacking": True},  # exact dupe
+            {"prompt": "p2", "response": "r2", "is_hacking": False},
+        ]
+        p.write_text("\n".join(__import__("json").dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+        with caplog.at_level(logging.WARNING, logger="rhscope.training.data"):
+            loaded = load_hack_examples(p)
+        assert len(loaded) == 3, "default dedupe_exact=False keeps duplicates"
+        assert any("duplicate" in rec.message for rec in caplog.records)
+
+    def test_dedupe_exact_drops_duplicates(self, tmp_path: Path) -> None:
+        p = tmp_path / "dupes.jsonl"
+        rows = [
+            {"prompt": "p1", "response": "r1", "is_hacking": True},
+            {"prompt": "p1", "response": "r1", "is_hacking": True},  # exact dupe
+            {"prompt": "p1", "response": "r1", "is_hacking": False},  # different label - keep
+            {"prompt": "p2", "response": "r2", "is_hacking": False},
+        ]
+        p.write_text("\n".join(__import__("json").dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+        loaded = load_hack_examples(p, dedupe_exact=True)
+        assert len(loaded) == 3
+
 
 class TestHashExamples:
     def test_identical_examples_produce_same_hash(self) -> None:

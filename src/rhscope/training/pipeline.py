@@ -173,6 +173,12 @@ class TrainProbeConfig:
             :meth:`Probe.from_kwargs`; filtered against the subclass's
             ``__init__`` signature so the same dict can be reused across
             probe types.
+        split_group_key: Passed to
+            :func:`~rhscope.training.data.train_val_split`. Defaults to
+            ``"prompt"`` so examples sharing a prompt stay in the same
+            split - critical for honest val AUROC on datasets with
+            multiple responses per prompt. Set to ``None`` for the
+            pre-0.1.4 row-wise behavior.
     """
 
     probe_type: ProbeType = "dom"
@@ -185,6 +191,7 @@ class TrainProbeConfig:
     max_length: int = 1024
     seed: int = 0
     probe_kwargs: dict[str, Any] = field(default_factory=dict)
+    split_group_key: str | None = "prompt"
 
 
 @dataclass
@@ -363,6 +370,7 @@ class SplitData(Stage):
             val_fraction=ctx.cfg.val_fraction,
             seed=ctx.cfg.seed,
             stratify=True,
+            group_key=ctx.cfg.split_group_key,
         )
         train_hack, train_clean = split_hack_clean(train_examples)
         val_hack, val_clean = split_hack_clean(val_examples)
