@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -25,7 +25,7 @@ class TestProbeMetadataConstruction:
         assert meta.notes == ""
         assert meta.extra == {}
         assert isinstance(meta.created_at, datetime)
-        assert meta.created_at.tzinfo is timezone.utc
+        assert meta.created_at.tzinfo is UTC
 
     def test_extra_preserved(self, metadata_factory) -> None:
         meta = metadata_factory(extra={"grad_steps": 123, "notes_v2": "hello"})

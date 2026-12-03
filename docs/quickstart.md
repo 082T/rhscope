@@ -13,7 +13,7 @@ own corpus to see the full flow end-to-end.
 pip install rhscope
 ```
 
-Python 3.10+. A GPU is helpful for anything larger than SmolLM-135M, but
+Python 3.11+. A GPU is helpful for anything larger than SmolLM-135M, but
 not required for this page - the model used below (SmolLM-135M, ~270 MB)
 trains a probe on CPU in under a minute.
 

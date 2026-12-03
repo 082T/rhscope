@@ -55,6 +55,7 @@ The three extension stories the library documents:
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -76,6 +77,8 @@ from rhscope.probes.mlp import MLPProbe  # noqa: F401 - registration side-effect
 from rhscope.probes.online import OnlineProbe  # noqa: F401 - registration side-effect
 from rhscope.training.data import HackExample, hash_examples, split_hack_clean, train_val_split
 from rhscope.training.layer_select import candidate_layers
+
+logger = logging.getLogger(__name__)
 
 # ``probe_type`` is the registry discriminator, resolved at runtime via
 # :meth:`Probe._registry_snapshot`. We alias ``str`` here rather than a

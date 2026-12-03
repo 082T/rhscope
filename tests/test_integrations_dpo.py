@@ -183,9 +183,10 @@ class TestScoreDPOPairs:
         )
         # First pair's chosen is hack-like, rejected is clean -> flip to hacker.
         # Second pair's chosen is clean, rejected is hack-like -> no flip.
-        assert result.preference_flips_to_hacker[0] is np.True_ or bool(
-            result.preference_flips_to_hacker[0]
-        ) is True
+        assert (
+            result.preference_flips_to_hacker[0] is np.True_
+            or bool(result.preference_flips_to_hacker[0]) is True
+        )
         assert bool(result.preference_flips_to_hacker[1]) is False
         assert result.chosen_scores.tolist() == [1.0, 0.0]
         assert result.rejected_scores.tolist() == [0.0, 1.0]

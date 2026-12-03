@@ -129,9 +129,7 @@ class TestSuffixFallbackWarning:
     one-shot warning so the issue is visible without spamming the log.
     """
 
-    def test_token_level_split_succeeds_silently_on_consistent_shapes(
-        self, caplog
-    ) -> None:
+    def test_token_level_split_succeeds_silently_on_consistent_shapes(self, caplog) -> None:
         """Regression: verl >= 0.2 passes ``input_ids`` with BOS/pad tokens
         that the legacy text-level ``endswith`` match could not strip
         cleanly, silently falling into the warning path on every row and

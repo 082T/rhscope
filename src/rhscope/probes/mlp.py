@@ -277,7 +277,4 @@ class MLPProbe(Probe):
         # diverged" rather than "your input had NaN rows". Refuse at
         # the input boundary for a clearer failure mode.
         if not torch.isfinite(tensor).all():
-            raise ValueError(
-                f"{name} contains non-finite values (NaN / +-inf); refusing "
-                f"to fit."
-            )
+            raise ValueError(f"{name} contains non-finite values (NaN / +-inf); refusing to fit.")

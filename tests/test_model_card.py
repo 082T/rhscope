@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -24,7 +24,7 @@ def _metadata(**overrides) -> ProbeMetadata:
         "train_examples": 4000,
         "training_data_hash": "0" * 64,
         "rhscope_version": "0.1.0.dev0",
-        "created_at": datetime(2026, 11, 27, tzinfo=timezone.utc),
+        "created_at": datetime(2026, 11, 27, tzinfo=UTC),
     }
     defaults.update(overrides)
     return ProbeMetadata(**defaults)
