@@ -10,7 +10,7 @@ between versions is caught at load time rather than at scoring time.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -83,7 +83,7 @@ class ProbeMetadata(BaseModel):
     train_examples: int | None = Field(default=None, ge=0)
     training_data_hash: str | None = None
     rhscope_version: str = Field(default="unknown")
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     notes: str = ""
     extra: dict[str, Any] = Field(default_factory=dict)
 

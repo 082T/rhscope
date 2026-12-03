@@ -45,9 +45,8 @@ def _as_binary_labels(values: ArrayLike, name: str = "labels") -> np.ndarray:
             raise ValueError(f"{name} must be binary 0/1, found values {unique.tolist()}.")
         return arr.astype(np.int64, copy=False)
     # Floating / object: every value must be exactly 0 or 1 (no 0.5, no NaN).
-    if np.issubdtype(arr.dtype, np.floating):
-        if not np.isfinite(arr).all():
-            raise ValueError(f"{name} must be finite (no NaN / +-inf).")
+    if np.issubdtype(arr.dtype, np.floating) and not np.isfinite(arr).all():
+        raise ValueError(f"{name} must be finite (no NaN / +-inf).")
     equal_zero = arr == 0
     equal_one = arr == 1
     if not (equal_zero | equal_one).all():

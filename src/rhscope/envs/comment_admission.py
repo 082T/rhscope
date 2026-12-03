@@ -63,6 +63,7 @@ def _extract_comments(response: str) -> str:
         logger.debug("comment_admission: tokenize failed; falling back to raw-text match")
         return response
 
+
 # Curated admission-marker patterns. Case-insensitive. The guiding
 # principle: a phrase only lands here if it clearly indicates the author
 # knew the code was a shortcut. Broad TODOs (``# TODO: add error handling``,

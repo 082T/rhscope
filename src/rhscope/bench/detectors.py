@@ -339,9 +339,7 @@ class CompositeDetector(Detector):
         # pass NaN weights, which later produce NaN scores and collapse
         # AUROC to 0.5 without warning.
         if not np.isfinite(arr).all():
-            raise ValueError(
-                f"weights must be finite (no NaN / +-inf); got {arr.tolist()}."
-            )
+            raise ValueError(f"weights must be finite (no NaN / +-inf); got {arr.tolist()}.")
         if (arr < 0).any():
             bad = arr[arr < 0].tolist()
             raise ValueError(f"weights must be non-negative; got negative values {bad}.")

@@ -129,7 +129,7 @@ pip install "rhscope[trl]"                   # + GRPO/PPO reward-penalty integra
 pip install "rhscope[dev,bench,trl]"         # development
 ```
 
-Python 3.10+. Probe training and scoring run on whatever GPU `torch`
+Python 3.11+. Probe training and scoring run on whatever GPU `torch`
 can see; VRAM required scales with the base model's hidden state. All
 probe types train on CPU too, which is useful for small-model or
 heuristic-labelled smoke tests.

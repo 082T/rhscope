@@ -421,9 +421,7 @@ class TestWhitenActivationsStage:
     def test_docstring_example_runs_end_to_end(self) -> None:
         from rhscope.training import WhitenActivations
 
-        pipeline = ProbePipeline.default().insert_after(
-            "extract_acts", WhitenActivations()
-        )
+        pipeline = ProbePipeline.default().insert_after("extract_acts", WhitenActivations())
         assert "whiten_activations" in pipeline.named_steps
         model, tok, examples = _fresh_pipeline_inputs()
         result = pipeline.run(

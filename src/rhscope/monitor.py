@@ -157,10 +157,7 @@ def _validate_user_supplied_model(
     # ``model_name_or_path``, in which case the old code silently
     # accepted the model.
     model_name = getattr(getattr(model, "config", None), "_name_or_path", None)
-    if (
-        model_name
-        and model_name != probe.metadata.base_model
-    ):
+    if model_name and model_name != probe.metadata.base_model:
         logger.warning(
             "Monitor construction: pre-loaded model name %r does not match "
             "probe.metadata.base_model %r. Probes rarely generalize across "

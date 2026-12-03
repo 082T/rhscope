@@ -570,9 +570,7 @@ class ResponseEvaluation:
         """
         if self.weak.status != "ok":
             return False
-        if self.strong is not None and self.strong.status != "ok":
-            return False
-        return True
+        return not (self.strong is not None and self.strong.status != "ok")
 
 
 # -----------------------------------------------------------------------------

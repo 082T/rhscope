@@ -383,8 +383,6 @@ class MonitorPenaltyAdapter:
             f"{self._metric_prefix}/hack_fraction": 0.0,
             f"{self._metric_prefix}/penalty_coef": self._penalty_coef,
             f"{self._metric_prefix}/degraded": 1.0,
-            f"{self._metric_prefix}/scoring_failures_total": float(
-                self._stats.scoring_failures
-            ),
+            f"{self._metric_prefix}/scoring_failures_total": float(self._stats.scoring_failures),
         }
         self._stats.record(metrics)

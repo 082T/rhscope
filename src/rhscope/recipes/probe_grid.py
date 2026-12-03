@@ -186,11 +186,7 @@ def _cell_stem(
     with layouts written before revision slugs existed.
     """
     return (
-        output_dir
-        / _model_slug(model_name_or_path)
-        / _revision_slug(revision)
-        / category
-        / "probe"
+        output_dir / _model_slug(model_name_or_path) / _revision_slug(revision) / category / "probe"
     )
 
 

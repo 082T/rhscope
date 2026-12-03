@@ -86,7 +86,7 @@ class TestAUROC:
             auroc([1.0, 2.0], [0.7, 1.0])
 
     def test_rejects_nan_labels(self) -> None:
-        with pytest.raises(ValueError, match="finite|binary"):
+        with pytest.raises(ValueError, match=r"finite|binary"):
             auroc([1.0, 2.0], [float("nan"), 1.0])
 
     def test_matches_sklearn_on_random_data(self) -> None:

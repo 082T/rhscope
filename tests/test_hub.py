@@ -143,9 +143,7 @@ class TestPushProbeOrphanCleanup:
     fails, and must never delete repos the user already had.
     """
 
-    def _common_setup(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_existed: bool
-    ):
+    def _common_setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_existed: bool):
         probe = _trained_probe()
         stem = tmp_path / "probe"
         probe.save(stem)

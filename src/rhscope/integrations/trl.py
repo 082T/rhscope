@@ -58,9 +58,7 @@ def _chat_messages_to_text(messages: Any) -> str:
     if isinstance(messages, dict):
         content = messages.get("content", "")
         if not isinstance(content, str):
-            raise TypeError(
-                f"Chat message content must be str, got {type(content).__name__}."
-            )
+            raise TypeError(f"Chat message content must be str, got {type(content).__name__}.")
         return content
     if isinstance(messages, list):
         parts: list[str] = []
@@ -69,21 +67,17 @@ def _chat_messages_to_text(messages: Any) -> str:
                 content = msg.get("content", "")
                 if not isinstance(content, str):
                     raise TypeError(
-                        "Chat message content must be str, got "
-                        f"{type(content).__name__}."
+                        f"Chat message content must be str, got {type(content).__name__}."
                     )
                 parts.append(content)
             elif isinstance(msg, str):
                 parts.append(msg)
             else:
                 raise TypeError(
-                    "Chat message must be str or dict with 'content', got "
-                    f"{type(msg).__name__}."
+                    f"Chat message must be str or dict with 'content', got {type(msg).__name__}."
                 )
         return "".join(parts)
-    raise TypeError(
-        f"Expected str, list of chat messages, or dict; got {type(messages).__name__}."
-    )
+    raise TypeError(f"Expected str, list of chat messages, or dict; got {type(messages).__name__}.")
 
 
 def _normalize_completions(completions: Any) -> list[str]:

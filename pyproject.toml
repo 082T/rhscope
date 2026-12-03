@@ -7,7 +7,7 @@ name = "rhscope"
 dynamic = ["version"]
 description = "Activation probes for reward hacking in LLM RL post-training."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [
     { name = "rhscope contributors" },
@@ -29,7 +29,6 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -106,9 +105,9 @@ packages = ["src/rhscope"]
 include = [
     "src/rhscope",
     "tests",
-    "LICENSE",
-    "README.md",
-    "pyproject.toml",
+    "/LICENSE",
+    "/README.md",
+    "/pyproject.toml",
     # Vendor the uv lock file in the sdist so a downstream ``uv sync``
     # or ``uv pip install`` can resolve the exact transitive-dep versions
     # the maintainer tested with. Without this, a 6-months-later reinstall
@@ -125,7 +124,7 @@ include = [
 # -----------------------------------------------------------------------------
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -157,7 +156,7 @@ indent-style = "space"
 # Mypy
 # -----------------------------------------------------------------------------
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_unused_ignores = true
 warn_redundant_casts = true

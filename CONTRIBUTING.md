@@ -13,7 +13,7 @@ uv sync --extra dev --extra bench --extra tensorboard --extra trl
 uv run pre-commit install
 ```
 
-Python 3.10+ is required.
+Python 3.11+ is required.
 
 ## The green-check loop
 
@@ -26,7 +26,7 @@ uv run ruff format --check src tests
 uv run mypy src/rhscope
 ```
 
-All four must pass. CI runs the same matrix across Python 3.10 / 3.11 / 3.12.
+All four must pass. CI runs the same matrix across Python 3.11 / 3.12 / 3.13.
 
 ### Test markers
 
@@ -47,7 +47,7 @@ Pick the most specific marker that applies. CI runs `not gpu and not manual`.
 Ruff is the single source of truth for format and lint:
 
 - `line-length = 100`.
-- Target Python 3.10.
+- Target Python 3.11.
 - Rules enabled: `E W F I B C4 UP N SIM RUF` plus unused-noqa cleanup.
 - Format with `uv run ruff format src tests` before committing.
 

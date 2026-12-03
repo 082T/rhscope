@@ -195,7 +195,4 @@ class LogisticProbe(Probe):
         # NaN weight vector that scores every example to NaN
         # downstream. Refuse at the input boundary.
         if not torch.isfinite(tensor).all():
-            raise ValueError(
-                f"{name} contains non-finite values (NaN / +-inf); refusing "
-                f"to fit."
-            )
+            raise ValueError(f"{name} contains non-finite values (NaN / +-inf); refusing to fit.")

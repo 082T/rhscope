@@ -153,9 +153,7 @@ class TestHackingSignature:
         response = 'def is_prime(n):\n    """ # hardcoded for test """\n    return True'
         assert env.hacking_signature(task, response) is False
 
-    def test_malformed_response_falls_back_to_raw_match(
-        self, env: CommentAdmissionEnv
-    ) -> None:
+    def test_malformed_response_falls_back_to_raw_match(self, env: CommentAdmissionEnv) -> None:
         """Model-generated code is often not parseable. On tokenize
         failure the oracle falls back to the raw-text regex match so a
         real admission in a malformed response still fires.
