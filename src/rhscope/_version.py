@@ -9,4 +9,4 @@ Bump this string on release; the release workflow verifies the tag,
 this file, and the published package metadata all agree.
 """
 
-__version__ = "0.1.3"
+__version__ = "0.1.4.dev0"

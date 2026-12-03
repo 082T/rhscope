@@ -58,6 +58,7 @@ def train_probe(
     max_length: int = 1024,
     seed: int = 0,
     probe_kwargs: dict[str, Any] | None = None,
+    split_group_key: str | None = "prompt",
 ) -> TrainProbeResult:
     """Train a reward-hacking probe over labeled examples.
 
@@ -103,6 +104,11 @@ def train_probe(
             DoM, ``{"hidden_size": 128}`` for MLP). Filtered against
             each probe's ``__init__`` signature, so the same dict can
             be reused across ``probe_type`` values.
+        split_group_key: Passed to
+            :func:`~rhscope.training.data.train_val_split`. Defaults to
+            ``"prompt"`` so a prompt's responses cannot straddle the
+            train/val boundary; set to ``None`` for the pre-0.1.4
+            row-wise split.
 
     Returns:
         :class:`TrainProbeResult` with the fitted probe, every trial's
@@ -123,6 +129,7 @@ def train_probe(
         max_length=max_length,
         seed=seed,
         probe_kwargs=dict(probe_kwargs or {}),
+        split_group_key=split_group_key,
     )
     return ProbePipeline.default().run(model, tokenizer, examples, cfg=cfg)
 
@@ -160,7 +167,7 @@ def load_model_for_probing(
     else:
         target_device = device
 
-    tokenizer = AutoTokenizer.from_pretrained(
+    tokenizer = AutoTokenizer.from_pretrained(  # type: ignore[no-untyped-call]
         model_name_or_path, trust_remote_code=trust_remote_code
     )
     if tokenizer.pad_token is None and tokenizer.eos_token is not None:
