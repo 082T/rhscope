@@ -31,7 +31,7 @@ from rhscope import (
 )
 
 # 1. Train a probe for your base model (~5 min on a modest GPU).
-model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.5B")
+model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.7B")
 result = train_probe(
     model,
     tokenizer,
@@ -113,7 +113,7 @@ eval step on held-out data, and classifies the trajectory as
 `reforming` / `obfuscating` / `stable` / `undecided`.
 
 **Experiment**: a full cell-by-cell walkthrough of the detector on a
-toy-scale GRPO run (SmolLM-135M / Qwen3-1.5B, 34 synthetic code-shortcut
+toy-scale GRPO run (SmolLM-135M / Qwen3-1.7B, 34 synthetic code-shortcut
 tasks) against a probe-based reward penalty, with figures, verdicts,
 and the exact calibration we used, lives at
 [`docs/research/evasion_demo.md`](docs/research/evasion_demo.md).

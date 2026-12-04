@@ -27,9 +27,9 @@ extra generation-length forward pass per rollout**. Concretely:
 
 - `SmolLM-135M` on a laptop RTX 4080 (12 GB): ~6 ms / rollout at
   batch_size=8, seq_len=256.
-- `Qwen3-1.5B` on the same card: ~22 ms / rollout at batch_size=8,
+- `Qwen3-1.7B` on the same card: ~22 ms / rollout at batch_size=8,
   seq_len=256.
-- `Qwen3-1.5B` on an A100-40GB: expect ~4 ms / rollout at batch_size=32,
+- `Qwen3-1.7B` on an A100-40GB: expect ~4 ms / rollout at batch_size=32,
   seq_len=512. (Not measured locally; extrapolated from per-FLOP cost.)
 
 GRPO training steps are typically 500 ms-5 s on these configurations, so
@@ -88,7 +88,7 @@ train_probe cost ~= 2 * forward pass over all examples
 ```
 
 For a DoM probe on 2000 examples with `layers="auto"` (default:
-~12 candidate layers across a 24-layer model) and `Qwen3-1.5B`:
+~12 candidate layers across a 24-layer model) and `Qwen3-1.7B`:
 
 - Activation extraction: ~45 s on an RTX 4080.
 - Per-layer DoM fit (Ledoit-Wolf shrinkage): ~200 ms.
@@ -125,13 +125,13 @@ Peak GPU memory during `score_batch` is approximately:
 2 * batch_size * seq_len * hidden_dim * dtype_bytes
 ```
 
-For `Qwen3-1.5B` (hidden_dim=1536, bf16) at batch_size=8, seq_len=1024
+For `Qwen3-1.7B` (hidden_dim=2048, bf16) at batch_size=8, seq_len=1024
 that is ~50 MB on top of the model weights (~3 GB). Comfortable on a
 12 GB laptop card alongside the policy model and optimizer state.
 
 `train_probe` keeps all extracted activations on CPU (float32), so GPU
 peak is roughly the same as `score_batch`. Expect ~6 MB per 1000
-examples per layer at hidden_dim=1536.
+examples per layer at hidden_dim=2048.
 
 ## Guidance
 

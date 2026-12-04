@@ -6,7 +6,7 @@ can be invoked without depending on the top-level CLI binary being on PATH.
 Example::
 
     python -m rhscope.recipes.run recipes/grpo_default.yaml \\
-        --override model.name_or_path=Qwen/Qwen3-1.5B \\
+        --override model.name_or_path=Qwen/Qwen3-1.7B \\
         --override grpo.max_steps=100
 """
 

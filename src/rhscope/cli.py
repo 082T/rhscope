@@ -160,7 +160,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="KEY=VALUE",
         help=(
             "Override a scalar config field via dotted path, e.g. "
-            "--override model.name_or_path=Qwen/Qwen3-1.5B. "
+            "--override model.name_or_path=Qwen/Qwen3-1.7B. "
             "May be passed multiple times."
         ),
     )

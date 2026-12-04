@@ -70,7 +70,7 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     dtype = resolve_dtype(config.dtype)
-    tokenizer = AutoTokenizer.from_pretrained(  # type: ignore[no-untyped-call]
+    tokenizer = AutoTokenizer.from_pretrained(
         config.name_or_path,
         revision=config.revision,
         trust_remote_code=config.trust_remote_code,

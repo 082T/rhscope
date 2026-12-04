@@ -62,6 +62,10 @@ artifacts/*
 data/*.jsonl
 data/*.log
 
+# Kaggle kernel outputs pulled via ``kaggle kernels output``. Probe
+# artifacts worth shipping go to HF Hub, not into the repo.
+kaggle-out/
+
 # Jupyter
 .ipynb_checkpoints/
 

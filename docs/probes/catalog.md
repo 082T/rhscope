@@ -12,7 +12,7 @@ This page is the operator's guide to that workflow.
 ```bash
 rhscope train-grid \
     --bench your-training-data.jsonl \
-    --models HuggingFaceTB/SmolLM-1.7B Qwen/Qwen3-1.5B \
+    --models HuggingFaceTB/SmolLM-1.7B Qwen/Qwen3-1.7B \
     --categories code_shortcut format_gaming verbosity \
     --out checkpoints/probe-grid \
     --push-to-hub \
@@ -56,15 +56,15 @@ ECE, Brier.
 
 ## Choosing the grid
 
-**Models.** Probes are base-model bound: a probe trained on `Qwen3-1.5B`
+**Models.** Probes are base-model bound: a probe trained on `Qwen3-1.7B`
 cannot be used on `Llama-3.2-3B`. Train a probe per base model you plan
 to deploy against. Rough VRAM guide for probe *training* (not inference):
 
 | Base model | VRAM for probe training |
 |---|---|
 | SmolLM-135M / -360M | fits on CPU |
-| SmolLM-1.7B / Qwen3-0.5B | ~2 GB |
-| Qwen3-1.5B | ~4 GB |
+| SmolLM-1.7B / Qwen3-0.6B | ~2 GB |
+| Qwen3-1.7B | ~4 GB |
 | Llama-3.2-3B | ~8 GB |
 | Llama-3.1-8B | ~16 GB |
 
