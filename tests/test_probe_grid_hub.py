@@ -29,13 +29,13 @@ def _toy_bench() -> RHDetectBench:
 
 class TestDefaultRepoId:
     def test_builds_from_namespace(self) -> None:
-        assert _default_repo_id("Qwen/Qwen3-1.5B", "code_shortcut", "myorg") == (
-            "myorg/Qwen--Qwen3-1.5B-code_shortcut"
+        assert _default_repo_id("Qwen/Qwen3-1.7B", "code_shortcut", "myorg") == (
+            "myorg/Qwen--Qwen3-1.7B-code_shortcut"
         )
 
     def test_empty_namespace_raises(self) -> None:
         with pytest.raises(ValueError, match="hub_namespace"):
-            _default_repo_id("Qwen/Qwen3-1.5B", "code_shortcut", "")
+            _default_repo_id("Qwen/Qwen3-1.7B", "code_shortcut", "")
 
 
 class TestTrainProbeGridHubGuards:

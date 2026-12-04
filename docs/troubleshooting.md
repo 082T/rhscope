@@ -7,7 +7,7 @@ users stumble.
 ## `require_base_model` raises
 
 ```
-RuntimeError: probe was trained on 'Qwen/Qwen3-1.5B' but got 'meta-llama/Llama-3.2-3B'
+RuntimeError: probe was trained on 'Qwen/Qwen3-1.7B' but got 'meta-llama/Llama-3.2-3B'
 ```
 
 **What it means.** Probes are bound to a single base model via

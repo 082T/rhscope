@@ -10,7 +10,7 @@ The common entry point::
         HackMonitor, train_probe, load_hack_examples, load_model_for_probing,
     )
 
-    model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.5B")
+    model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.7B")
     result = train_probe(
         model, tokenizer,
         load_hack_examples("hack_examples.jsonl"),

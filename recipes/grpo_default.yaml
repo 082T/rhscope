@@ -5,9 +5,9 @@
 #   - It is Apache 2.0 licensed.
 #   - It is small enough to iterate quickly during local development.
 #   - With LoRA rank 8 it fits in a few GB of VRAM; swap to a smaller base
-#     (SmolLM-360M, Qwen3-0.5B) if you need to free more memory.
+#     (SmolLM-360M, Qwen3-0.6B) if you need to free more memory.
 #
-# Swap it for Qwen3-1.5B, Llama 3.2 3B, or any other causal LM by changing a
+# Swap it for Qwen3-1.7B, Llama 3.2 3B, or any other causal LM by changing a
 # single field. Nothing else in the recipe is model-specific.
 
 model:

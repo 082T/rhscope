@@ -112,7 +112,7 @@ Trade-offs to know up front:
 - **Needs labelled data.** See the section above - either curate from
   an RH-Detect-style dataset or generate via one of the three shipped
   envs.
-- **Base-model bound.** A probe trained on `Qwen3-1.5B` activations is
+- **Base-model bound.** A probe trained on `Qwen3-1.7B` activations is
   not valid for `Llama-3.2-3B`.
   {meth}`~rhscope.HackMonitor.require_base_model` enforces this loudly.
 - **Can be evaded under adversarial pressure.** A policy trained

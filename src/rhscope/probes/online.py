@@ -32,8 +32,8 @@ Example::
     from rhscope import OnlineProbe
 
     probe = OnlineProbe.empty(
-        base_model="Qwen/Qwen3-1.5B",
-        hidden_dim=1536,
+        base_model="Qwen/Qwen3-1.7B",
+        hidden_dim=2048,
         layer=14,
     )
     for step in training_loop:

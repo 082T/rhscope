@@ -74,7 +74,7 @@ matching tokenizer at construction time:
 ```python
 from transformers import AutoTokenizer
 
-tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3-1.5B")
+tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3-1.7B")
 reward_model = MonitorRewardModel(monitor, tokenizer=tokenizer)
 
 # data.batch now carries token ids; the adapter decodes internally.
@@ -94,7 +94,7 @@ monitor for the wrong base model, rhscope's integration will not catch
 it unless you explicitly ask:
 
 ```python
-monitor.require_base_model("Qwen/Qwen3-1.5B", strict=True)
+monitor.require_base_model("Qwen/Qwen3-1.7B", strict=True)
 reward_model = MonitorRewardModel(monitor, penalty_coef=0.1)
 ```
 
