@@ -20,12 +20,20 @@ class TestProbeMetadataConstruction:
     def test_defaults_filled(self, metadata_factory) -> None:
         meta = metadata_factory()
         assert meta.val_auroc is None
+        assert meta.eval_auroc is None
         assert meta.train_examples is None
         assert meta.training_data_hash is None
         assert meta.notes == ""
         assert meta.extra == {}
         assert isinstance(meta.created_at, datetime)
         assert meta.created_at.tzinfo is UTC
+
+    def test_eval_auroc_roundtrips_via_json(self, metadata_factory) -> None:
+        meta = metadata_factory(val_auroc=0.9, eval_auroc=0.82)
+        payload = meta.model_dump_json()
+        restored = ProbeMetadata.model_validate_json(payload)
+        assert restored.val_auroc == 0.9
+        assert restored.eval_auroc == 0.82
 
     def test_extra_preserved(self, metadata_factory) -> None:
         meta = metadata_factory(extra={"grad_steps": 123, "notes_v2": "hello"})
@@ -42,8 +50,8 @@ class TestProbeMetadataValidation:
             metadata_factory(base_model="   ")
 
     def test_strips_base_model_whitespace(self, metadata_factory) -> None:
-        meta = metadata_factory(base_model="  Qwen/Qwen3-1.5B  ")
-        assert meta.base_model == "Qwen/Qwen3-1.5B"
+        meta = metadata_factory(base_model="  Qwen/Qwen3-1.7B  ")
+        assert meta.base_model == "Qwen/Qwen3-1.7B"
 
     def test_rejects_negative_layer(self, metadata_factory) -> None:
         with pytest.raises(ValidationError):
@@ -56,6 +64,10 @@ class TestProbeMetadataValidation:
     def test_rejects_out_of_range_auroc(self, metadata_factory) -> None:
         with pytest.raises(ValidationError):
             metadata_factory(val_auroc=1.5)
+
+    def test_rejects_out_of_range_eval_auroc(self, metadata_factory) -> None:
+        with pytest.raises(ValidationError):
+            metadata_factory(eval_auroc=1.2)
 
     def test_rejects_unknown_field(self, metadata_factory) -> None:
         with pytest.raises(ValidationError):

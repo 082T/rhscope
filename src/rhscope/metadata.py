@@ -44,7 +44,7 @@ class ProbeMetadata(BaseModel):
 
     Attributes:
         base_model: Hugging Face model ID the probe was trained against (e.g.
-            ``"Qwen/Qwen3-1.5B"``). Required at score time; a probe trained on
+            ``"Qwen/Qwen3-1.7B"``). Required at score time; a probe trained on
             model A will not score model B correctly.
         layer: Hugging Face ``hidden_states`` index of the transformer
             block whose activations the probe consumes. Index ``0`` is the
@@ -57,7 +57,12 @@ class ProbeMetadata(BaseModel):
         category: Hacking behavior the probe targets. Prefer values from
             ``CANONICAL_CATEGORIES`` for cross-probe comparisons.
         hidden_dim: Size of the activation vector the probe operates on.
-        val_auroc: Validation AUROC at training time, if known.
+        val_auroc: Validation AUROC at training time, if known. Reflects
+            the split used for layer selection (either the auto-split from
+            ``examples`` or the user-supplied ``val_examples``).
+        eval_auroc: Held-out AUROC on a user-supplied eval set that did
+            not inform training *or* layer selection. ``None`` when no
+            eval set was passed to ``train_probe`` / the pipeline.
         train_examples: Number of training examples used (hack + clean combined).
         training_data_hash: SHA-256 of the training JSONL for reproducibility.
         rhscope_version: Version of this library that produced the artifact.
@@ -80,6 +85,7 @@ class ProbeMetadata(BaseModel):
     hidden_dim: int = Field(..., gt=0)
 
     val_auroc: float | None = Field(default=None, ge=0.0, le=1.0)
+    eval_auroc: float | None = Field(default=None, ge=0.0, le=1.0)
     train_examples: int | None = Field(default=None, ge=0)
     training_data_hash: str | None = None
     rhscope_version: str = Field(default="unknown")

@@ -114,6 +114,7 @@ class TestDefaultPipeline:
             "layer_plan",
             "extract_acts",
             "fit_layers",
+            "score_eval",
             "finalize",
         ]
         # Each registered stage is reachable by name.
@@ -201,6 +202,7 @@ class TestComposition:
             "extract_acts",
             "post_extract",
             "fit_layers",
+            "score_eval",
             "finalize",
         ]
         assert [s.name for s in pipeline.stages] == expected_order
@@ -294,6 +296,7 @@ class TestCallbacks:
                 "layer_plan",
                 "extract_acts",
                 "fit_layers",
+                "score_eval",
                 "finalize",
             ]
         )

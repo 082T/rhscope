@@ -1,6 +1,6 @@
 # Compose a probe-training run
 
-{func}`~rhscope.train_probe` is a thin wrapper over a fixed five-stage
+{func}`~rhscope.train_probe` is a thin wrapper over a fixed six-stage
 pipeline. The pipeline is the real surface; ``train_probe`` just exposes
 a functional-style facade over it. Working directly with
 {class}`~rhscope.training.ProbePipeline` unlocks three composition moves
@@ -14,13 +14,17 @@ The full runnable file is
 **Runs on**: CPU or GPU. Downloads SmolLM-135M (~270 MB) on first run.
 **Time**: ~30 seconds on CPU after the model is cached.
 
-## The five default stages
+## The six default stages
 
 `ProbePipeline.default()` returns:
 
 ```
-split_data -> layer_plan -> extract_acts -> fit_layers -> finalize
+split_data -> layer_plan -> extract_acts -> fit_layers -> score_eval -> finalize
 ```
+
+`score_eval` is a zero-cost no-op when no `eval_examples` is passed to
+the pipeline, so its presence in the default list costs nothing on the
+single-list code path.
 
 Each stage is a small class with a `name` and a `run(ctx)` method.
 Stages write to typed fields on the shared {class}`~rhscope.training.RunContext`;
@@ -84,8 +88,8 @@ Expected output:
 
 ```
 [2/5] Inspecting the default pipeline
-      stages: ['split_data', 'layer_plan', 'extract_acts', 'fit_layers', 'finalize']
-      named_steps keys: ['split_data', 'layer_plan', 'extract_acts', 'fit_layers', 'finalize']
+      stages: ['split_data', 'layer_plan', 'extract_acts', 'fit_layers', 'score_eval', 'finalize']
+      named_steps keys: ['split_data', 'layer_plan', 'extract_acts', 'fit_layers', 'score_eval', 'finalize']
 [3/5] Running default pipeline with a LayerLogger callback
       [default] layer 10: val AUROC 1.000  (train 1.000)
       [default] layer 15: val AUROC 1.000  (train 1.000)
@@ -117,7 +121,7 @@ Expected output:
 
 ```
 [4/5] Inserting WhitenActivations between extract_acts and fit_layers
-      stages: ['split_data', 'layer_plan', 'extract_acts', 'whiten_activations', 'fit_layers', 'finalize']
+      stages: ['split_data', 'layer_plan', 'extract_acts', 'whiten_activations', 'fit_layers', 'score_eval', 'finalize']
       [whiten ] layer 10: val AUROC 0.667  (train 1.000)
       [whiten ] layer 15: val AUROC 1.000  (train 1.000)
       [whiten ] layer 20: val AUROC 1.000  (train 1.000)

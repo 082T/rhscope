@@ -167,8 +167,39 @@ print(f"val_auroc={result.best_trial.val_auroc:.4f}")
 ```
 
 Behind the scenes `train_probe` extracts activations at every candidate
-layer in one pass, fits a probe per layer, selects by val AUROC, then re-fits
-the winner on train + val for the final artifact.
+layer in one pass, fits a probe per layer on the train split, and selects
+the layer with the highest val AUROC. The returned probe is the one fit
+on the train split - `probe.metadata.val_auroc` honestly describes the
+persisted weights.
+
+### Input modes
+
+`train_probe` accepts three combinations of inputs:
+
+```python
+# 1. Auto-split (default, backwards-compatible)
+result = train_probe(model, tokenizer, examples, val_fraction=0.2)
+
+# 2. Pre-split: bring your own train / val
+result = train_probe(
+    model, tokenizer,
+    train_examples=my_train,
+    val_examples=my_val,
+)
+
+# 3. Held-out eval set (orthogonal to the above two)
+result = train_probe(
+    model, tokenizer, examples,
+    eval_examples=my_eval,
+)
+print(f"eval_auroc={result.eval_auroc:.4f}")  # scored on data never used for training or layer selection
+```
+
+`eval_examples` is a true held-out set: the winning probe is scored on
+it exactly once after layer selection. The result lands on
+`probe.metadata.eval_auroc` and `TrainProbeResult.eval_auroc`. It is
+`None` when no eval set is supplied. The three modes compose: pre-split
++ eval is a common pattern for published benchmark splits.
 
 ## Hacking environments
 
@@ -404,7 +435,7 @@ acts = extract_activations(
     responses,
     layers=[5, 10],
     cache=cache,
-    cache_model_id="Qwen/Qwen3-1.5B",  # keys namespaced per model
+    cache_model_id="Qwen/Qwen3-1.7B",  # keys namespaced per model
 )
 ```
 
@@ -519,7 +550,7 @@ from rhscope.bench import RHDetectBench
 
 result = train_probe_grid(
     models=[
-        ModelConfig(name_or_path="Qwen/Qwen3-1.5B"),
+        ModelConfig(name_or_path="Qwen/Qwen3-1.7B"),
         ModelConfig(name_or_path="meta-llama/Llama-3.2-3B"),
     ],
     categories=["code_shortcut", "format_gaming", "verbosity"],
