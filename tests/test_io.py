@@ -47,6 +47,18 @@ class TestSaveProbeRoundtrip:
         _, loaded_metadata = load_probe(probe_stem)
         assert loaded_metadata == sample_metadata
 
+    def test_round_trip_preserves_eval_auroc(
+        self,
+        probe_stem: Path,
+        sample_tensors: dict[str, torch.Tensor],
+        metadata_factory,
+    ) -> None:
+        meta = metadata_factory(val_auroc=0.9, eval_auroc=0.81)
+        save_probe(probe_stem, sample_tensors, meta)
+        _, loaded = load_probe(probe_stem)
+        assert loaded.eval_auroc == 0.81
+        assert loaded.val_auroc == 0.9
+
     def test_accepts_safetensors_suffix_stem(
         self,
         probe_stem: Path,

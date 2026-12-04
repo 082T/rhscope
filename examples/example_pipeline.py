@@ -1,7 +1,9 @@
 """Compose a probe-training run as a :class:`ProbePipeline`.
 
-:func:`train_probe` is a thin wrapper over a fixed five-stage pipeline:
-split -> layer-plan -> extract-acts -> fit-layers -> finalize. The
+:func:`train_probe` is a thin wrapper over a fixed six-stage pipeline:
+split -> layer-plan -> extract-acts -> fit-layers -> score-eval -> finalize.
+``score_eval`` is a no-op when no held-out eval set is supplied, so the
+default six-stage layout costs nothing on the single-list code path. The
 pipeline is the real surface; ``train_probe`` just exposes a
 functional-style facade over it.
 

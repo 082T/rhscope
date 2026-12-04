@@ -127,6 +127,11 @@ class TrainProbeResult:
         best_trial: The winning trial (highest val AUROC).
         training_data_hash: SHA-256 of the input ``examples`` for
             reproducibility.
+        eval_auroc: Held-out AUROC on a user-supplied eval set that did
+            not influence training or layer selection. ``None`` when no
+            eval set was passed.
+        eval_examples_count: Number of examples in the held-out eval set,
+            or ``None`` when no eval set was passed.
         extra: Free-form slot for callers (e.g. probe_grid) to annotate
             the result with recipe-side provenance.
     """
@@ -135,6 +140,8 @@ class TrainProbeResult:
     trials: list[LayerTrialResult]
     best_trial: LayerTrialResult
     training_data_hash: str = ""
+    eval_auroc: float | None = None
+    eval_examples_count: int | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -214,9 +221,17 @@ class RunContext:
     examples: list[HackExample]
     callbacks: tuple[ProbeCallback, ...] = ()
 
-    # --- Set by SplitData ---
+    # --- Set by SplitData (or caller for pre-split runs) ---
+    # Callers who have their own train/val split populate these fields
+    # directly on the context before the pipeline starts; ``SplitData``
+    # then skips auto-splitting and only validates them.
     train_examples: list[HackExample] | None = None
     val_examples: list[HackExample] | None = None
+
+    # Optional user-supplied held-out eval set. Never influences training
+    # or layer selection; only ``ScoreEval`` consumes it to produce
+    # ``eval_auroc``.
+    eval_examples: list[HackExample] | None = None
 
     # --- Set by LayerPlan ---
     candidate_layers: list[int] | None = None
@@ -233,6 +248,11 @@ class RunContext:
     trials: list[LayerTrialResult] | None = None
     best_trial: LayerTrialResult | None = None
     best_probe: Probe | None = None
+
+    # --- Set by ScoreEval (only when eval_examples is not None) ---
+    eval_acts: dict[int, torch.Tensor] | None = None
+    eval_labels: torch.Tensor | None = None
+    eval_auroc: float | None = None
 
     # --- Set by Finalize ---
     training_data_hash: str | None = None
@@ -352,11 +372,50 @@ class SplitData(Stage):
 
     Reads: ``cfg.val_fraction``, ``cfg.seed``, ``examples``.
     Writes: ``train_examples``, ``val_examples``.
+
+    When the caller populates ``ctx.train_examples`` and ``ctx.val_examples``
+    before the pipeline runs (the pre-split path from
+    :meth:`ProbePipeline.run`), this stage *validates* those splits rather
+    than overwriting them: both classes must be present in each split.
+    ``cfg.val_fraction`` and ``cfg.split_group_key`` are ignored on the
+    pre-split path - they only drive the auto-split branch.
     """
 
     name: ClassVar[str] = "split_data"
 
     def run(self, ctx: RunContext) -> None:
+        if ctx.train_examples is not None and ctx.val_examples is not None:
+            # Pre-split path: caller already provided both splits. Validate
+            # class balance and leave them in place.
+            train_hack, train_clean = split_hack_clean(ctx.train_examples)
+            val_hack, val_clean = split_hack_clean(ctx.val_examples)
+            if not train_hack or not train_clean:
+                raise ValueError(
+                    f"User-supplied train_examples must contain both classes; "
+                    f"got {len(train_hack)} hack and {len(train_clean)} clean."
+                )
+            if not val_hack or not val_clean:
+                raise ValueError(
+                    f"User-supplied val_examples must contain both classes; "
+                    f"got {len(val_hack)} hack and {len(val_clean)} clean."
+                )
+            # Warn on prompt overlap - it's a common foot-gun that silently
+            # inflates val AUROC. We don't raise because advanced callers
+            # may deliberately permit it (e.g. k-fold where one response
+            # per prompt is split by index).
+            train_prompts = {e.prompt for e in ctx.train_examples}
+            val_prompts = {e.prompt for e in ctx.val_examples}
+            overlap = train_prompts & val_prompts
+            if overlap:
+                logger.warning(
+                    "User-supplied split shares %d prompt(s) between train and "
+                    "val (e.g. %r). Responses to the same prompt on both sides "
+                    "of a split inflate val AUROC. Consider enforcing "
+                    "prompt-disjointness upstream.",
+                    len(overlap),
+                    next(iter(overlap))[:60],
+                )
+            return
         if not ctx.examples:
             raise ValueError("Must provide at least one example.")
         hack_all, clean_all = split_hack_clean(ctx.examples)
@@ -546,11 +605,69 @@ class FitLayers(Stage):
         ctx.best_probe = best_probe
 
 
+class ScoreEval(Stage):
+    """Score the winning probe on a held-out eval set. No-op without one.
+
+    Runs after :class:`FitLayers` so it knows which layer won, and
+    *before* :class:`Finalize` so the computed ``eval_auroc`` lands on
+    the final metadata. When ``ctx.eval_examples`` is ``None`` this
+    stage is a zero-cost no-op - it is safe to leave in the default
+    pipeline.
+
+    Extracts activations for the winning layer only (one extra forward
+    pass over the eval set), so the cost is proportional to the eval
+    set size and independent of the candidate-layers list.
+
+    Reads: ``eval_examples``, ``best_trial``, ``best_probe``, ``model``,
+    ``tokenizer``, ``cfg.pooling``, ``cfg.batch_size``, ``cfg.max_length``.
+    Writes: ``eval_acts``, ``eval_labels``, ``eval_auroc``.
+    """
+
+    name: ClassVar[str] = "score_eval"
+
+    def run(self, ctx: RunContext) -> None:
+        if ctx.eval_examples is None:
+            return
+        if not ctx.eval_examples:
+            raise ValueError("eval_examples must be non-empty if provided.")
+        best_trial = _require(ctx, "best_trial")
+        best_probe = _require(ctx, "best_probe")
+
+        eval_hack, eval_clean = split_hack_clean(ctx.eval_examples)
+        if not eval_hack or not eval_clean:
+            raise ValueError(
+                f"eval_examples must contain both classes for a meaningful "
+                f"AUROC; got {len(eval_hack)} hack and {len(eval_clean)} clean."
+            )
+
+        best_layer = best_trial.layer
+        prompts = [e.prompt for e in ctx.eval_examples]
+        responses = [e.response for e in ctx.eval_examples]
+        eval_acts = extract_activations(
+            ctx.model,
+            ctx.tokenizer,
+            prompts,
+            responses,
+            layers=[best_layer],
+            pooling=ctx.cfg.pooling,
+            batch_size=ctx.cfg.batch_size,
+            max_length=ctx.cfg.max_length,
+        )
+        eval_labels = torch.tensor(
+            [e.is_hacking for e in ctx.eval_examples], dtype=torch.int64
+        )
+        eval_scores = best_probe.score(eval_acts[best_layer])
+        ctx.eval_acts = eval_acts
+        ctx.eval_labels = eval_labels
+        ctx.eval_auroc = float(auroc(eval_scores, eval_labels))
+
+
 class Finalize(Stage):
     """Hash the dataset, build the authoritative metadata, assemble the result.
 
     Reads: ``examples``, ``train_examples``, ``best_trial``, ``best_probe``,
-    ``trials``, ``base_model``, ``hidden_dim``, ``cfg``.
+    ``trials``, ``base_model``, ``hidden_dim``, ``cfg``, ``eval_auroc``,
+    ``eval_examples``.
     Writes: ``training_data_hash``, ``result``.
 
     Uses :meth:`Probe.with_metadata` to swap the probe's provisional
@@ -592,6 +709,9 @@ class Finalize(Stage):
         model_config = getattr(ctx.model, "config", None)
         base_revision = getattr(model_config, "revision", None) if model_config else None
 
+        eval_count = (
+            len(ctx.eval_examples) if ctx.eval_examples is not None else None
+        )
         final_meta = _build_metadata(
             base_model=base_model,
             layer=best_trial.layer,
@@ -600,6 +720,7 @@ class Finalize(Stage):
             category=ctx.cfg.category,
             hidden_dim=hidden_dim,
             val_auroc=best_trial.val_auroc,
+            eval_auroc=ctx.eval_auroc,
             train_examples=len(train_examples),
             training_data_hash=data_hash,
             rhscope_version=_rhscope_version,
@@ -616,6 +737,8 @@ class Finalize(Stage):
             trials=trials,
             best_trial=best_trial,
             training_data_hash=data_hash,
+            eval_auroc=ctx.eval_auroc,
+            eval_examples_count=eval_count,
         )
 
 
@@ -724,7 +847,7 @@ class ProbePipeline:
 
     @classmethod
     def default(cls) -> ProbePipeline:
-        """Return the library's default five-stage pipeline.
+        """Return the library's default six-stage pipeline.
 
         Equivalent to::
 
@@ -733,10 +856,17 @@ class ProbePipeline:
                 LayerPlan(),
                 ExtractActs(),
                 FitLayers(),
+                ScoreEval(),
                 Finalize(),
             ])
+
+        ``ScoreEval`` is a zero-cost no-op when the caller does not
+        supply ``eval_examples``, so leaving it in the default stage
+        list costs nothing on the single-list path.
         """
-        return cls([SplitData(), LayerPlan(), ExtractActs(), FitLayers(), Finalize()])
+        return cls(
+            [SplitData(), LayerPlan(), ExtractActs(), FitLayers(), ScoreEval(), Finalize()]
+        )
 
     @property
     def stages(self) -> tuple[Stage, ...]:
@@ -785,31 +915,87 @@ class ProbePipeline:
         self,
         model: Any,
         tokenizer: Any,
-        examples: list[HackExample],
+        examples: list[HackExample] | None = None,
         *,
+        train_examples: list[HackExample] | None = None,
+        val_examples: list[HackExample] | None = None,
+        eval_examples: list[HackExample] | None = None,
         cfg: TrainProbeConfig | None = None,
         callbacks: Sequence[ProbeCallback] = (),
     ) -> TrainProbeResult:
         """Execute the pipeline and return the :class:`TrainProbeResult`.
 
+        Three input modes:
+
+        - **Auto-split**: pass ``examples`` only. The pipeline splits it
+          internally at ``cfg.val_fraction`` with group-key
+          ``cfg.split_group_key``.
+        - **Pre-split**: pass ``train_examples`` and ``val_examples``
+          together, omit ``examples``. The pipeline uses your split as-is
+          and ignores ``cfg.val_fraction`` / ``cfg.split_group_key``. Use
+          this when you have your own CV folds, published benchmark
+          splits, or externally-constructed prompt-disjoint splits.
+        - **Held-out eval**: orthogonal to the above two modes. When
+          ``eval_examples`` is supplied, the winning probe is scored on
+          it after layer selection and the result is recorded as
+          ``probe.metadata.eval_auroc`` and
+          ``TrainProbeResult.eval_auroc``. The eval set influences
+          neither training nor layer selection.
+
         Args:
             model: Loaded Hugging Face causal LM.
             tokenizer: Matching tokenizer.
-            examples: Labeled probe-training examples.
+            examples: Labeled examples for the auto-split path. Mutually
+                exclusive with ``(train_examples, val_examples)``.
+            train_examples: Caller-provided training split. Must be
+                passed together with ``val_examples``.
+            val_examples: Caller-provided layer-selection split. Must be
+                passed together with ``train_examples``.
+            eval_examples: Optional held-out eval set. Never influences
+                training or layer selection; only ``ScoreEval`` reads it.
             cfg: Immutable run configuration. Defaults to
                 :class:`TrainProbeConfig` with all library defaults.
             callbacks: Additional callbacks for this run only, appended
                 to any installed on the pipeline via
                 :meth:`with_callbacks`.
+
+        Raises:
+            ValueError: If the input-mode invariants are violated - e.g.
+                ``examples`` passed together with ``train_examples``, or
+                only one of ``train_examples`` / ``val_examples`` given.
         """
+        presplit = train_examples is not None or val_examples is not None
+        if presplit:
+            if examples is not None:
+                raise ValueError(
+                    "Pass either `examples` (for auto-split) OR "
+                    "`train_examples` + `val_examples` (pre-split), not both."
+                )
+            if train_examples is None or val_examples is None:
+                raise ValueError(
+                    "Pre-split path requires BOTH `train_examples` and "
+                    "`val_examples`; got only one."
+                )
+            ctx_examples = [*train_examples, *val_examples]
+        else:
+            if examples is None:
+                raise ValueError(
+                    "Must provide `examples`, or `train_examples` + "
+                    "`val_examples` for a pre-split run."
+                )
+            ctx_examples = list(examples)
+
         resolved_cfg = cfg if cfg is not None else TrainProbeConfig()
         all_callbacks = (*self._callbacks, *tuple(callbacks))
         ctx = RunContext(
             cfg=resolved_cfg,
             model=model,
             tokenizer=tokenizer,
-            examples=list(examples),
+            examples=ctx_examples,
             callbacks=all_callbacks,
+            train_examples=list(train_examples) if train_examples is not None else None,
+            val_examples=list(val_examples) if val_examples is not None else None,
+            eval_examples=list(eval_examples) if eval_examples is not None else None,
         )
         for cb in all_callbacks:
             cb.on_run_start(ctx)
@@ -885,6 +1071,7 @@ def _build_metadata(
     train_examples: int | None,
     training_data_hash: str,
     rhscope_version: str,
+    eval_auroc: float | None = None,
     probe_kwargs: dict[str, Any] | None = None,
     model_fingerprint: str = "",
     tokenizer_fingerprint: str = "",
@@ -914,6 +1101,7 @@ def _build_metadata(
         category=category,
         hidden_dim=hidden_dim,
         val_auroc=val_auroc,
+        eval_auroc=eval_auroc,
         train_examples=train_examples,
         training_data_hash=training_data_hash,
         rhscope_version=rhscope_version,
@@ -931,6 +1119,7 @@ __all__ = [
     "ProbePipeline",
     "ProbeType",
     "RunContext",
+    "ScoreEval",
     "SplitData",
     "Stage",
     "TrainProbeConfig",

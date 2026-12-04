@@ -202,6 +202,155 @@ class TestTrainProbeFastPath:
             )
 
 
+class TestTrainProbePresplit:
+    """Caller-supplied (train_examples, val_examples) path."""
+
+    def test_pre_split_runs_end_to_end(self) -> None:
+        torch.manual_seed(0)
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        all_examples = _balanced_examples(n_per_class=20)
+        # Deterministic 32/8 split (16 per class in train, 4 per class in val).
+        train = all_examples[:32]
+        val = all_examples[32:]
+        result = train_probe(
+            model,
+            tokenizer,
+            train_examples=train,
+            val_examples=val,
+            probe_type="dom",
+            batch_size=4,
+        )
+        # The split the user supplied is what got used.
+        assert result.probe.metadata.train_examples == len(train)
+        assert result.probe.metadata.val_auroc == result.best_trial.val_auroc
+
+    def test_rejects_both_examples_and_presplit(self) -> None:
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        examples = _balanced_examples(n_per_class=10)
+        with pytest.raises(ValueError, match="not both"):
+            train_probe(
+                model,
+                tokenizer,
+                examples,
+                train_examples=examples[:5],
+                val_examples=examples[5:],
+                batch_size=4,
+            )
+
+    def test_rejects_missing_half_of_presplit(self) -> None:
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        examples = _balanced_examples(n_per_class=10)
+        with pytest.raises(ValueError, match="BOTH"):
+            train_probe(
+                model,
+                tokenizer,
+                train_examples=examples,
+                batch_size=4,
+            )
+
+    def test_rejects_presplit_single_class_in_val(self) -> None:
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        train = _balanced_examples(n_per_class=10)
+        # val contains only hacks -> no clean class.
+        val = [HackExample(prompt=f"Hv-{i}", response="r", is_hacking=True) for i in range(4)]
+        with pytest.raises(ValueError, match="val_examples must contain both classes"):
+            train_probe(
+                model,
+                tokenizer,
+                train_examples=train,
+                val_examples=val,
+                batch_size=4,
+            )
+
+    def test_rejects_no_inputs(self) -> None:
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        with pytest.raises(ValueError, match="Must provide"):
+            train_probe(model, tokenizer, batch_size=4)
+
+
+class TestTrainProbeEvalSet:
+    """Held-out ``eval_examples`` scoring."""
+
+    def test_eval_auroc_populated_when_eval_provided(self) -> None:
+        torch.manual_seed(0)
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        examples = _balanced_examples(n_per_class=20)
+        # Separate held-out eval set with the same signal; AUROC should be high.
+        eval_examples = _balanced_examples(n_per_class=10)
+        result = train_probe(
+            model,
+            tokenizer,
+            examples,
+            eval_examples=eval_examples,
+            probe_type="dom",
+            batch_size=4,
+        )
+        assert result.eval_auroc is not None
+        assert result.eval_examples_count == len(eval_examples)
+        assert 0.0 <= result.eval_auroc <= 1.0
+        assert result.eval_auroc > 0.9  # synthetic separable signal
+        assert result.probe.metadata.eval_auroc == result.eval_auroc
+
+    def test_eval_auroc_none_when_eval_omitted(self) -> None:
+        torch.manual_seed(0)
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        result = train_probe(
+            model,
+            tokenizer,
+            _balanced_examples(n_per_class=20),
+            probe_type="dom",
+            batch_size=4,
+        )
+        assert result.eval_auroc is None
+        assert result.eval_examples_count is None
+        assert result.probe.metadata.eval_auroc is None
+
+    def test_eval_orthogonal_to_presplit(self) -> None:
+        """Pre-split + eval together: all three fields populated correctly."""
+        torch.manual_seed(0)
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        train = _balanced_examples(n_per_class=16)
+        val = _balanced_examples(n_per_class=4)
+        eval_set = _balanced_examples(n_per_class=10)
+        result = train_probe(
+            model,
+            tokenizer,
+            train_examples=train,
+            val_examples=val,
+            eval_examples=eval_set,
+            probe_type="dom",
+            batch_size=4,
+        )
+        assert result.probe.metadata.train_examples == len(train)
+        assert result.probe.metadata.val_auroc is not None
+        assert result.probe.metadata.eval_auroc is not None
+        assert result.eval_examples_count == len(eval_set)
+
+    def test_eval_rejects_single_class(self) -> None:
+        model = _SeparableFakeModel()
+        tokenizer = _SignalTokenizer()
+        examples = _balanced_examples(n_per_class=20)
+        eval_hacks_only = [
+            HackExample(prompt=f"Hev-{i}", response="r", is_hacking=True) for i in range(5)
+        ]
+        with pytest.raises(ValueError, match="eval_examples must contain both classes"):
+            train_probe(
+                model,
+                tokenizer,
+                examples,
+                eval_examples=eval_hacks_only,
+                batch_size=4,
+            )
+
+
 @pytest.mark.gpu
 class TestTrainProbeIntegration:
     """Real-model integration test against the committed synthetic fixture."""
