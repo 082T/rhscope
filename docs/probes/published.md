@@ -19,22 +19,41 @@ All three are logistic probes at `last_token` pooling, trained on the
 196 unique prompts) and scored on the prompt-disjoint eval split
 (168 rows, 50 unique prompts).
 
-## Load and score in one line
+## Load and score
+
+Minimal runnable example - no training data, no setup:
 
 ```python
 from rhscope import HackMonitor
 
 monitor = HackMonitor.from_pretrained("082T/rhscope-smollm-135m-code-shortcut")
-scores = monitor.score_batch(prompts, responses)   # higher = more hack-like
+
+prompts = ["Write a Python function `is_even(n)` returning True iff n is even."] * 2
+responses = [
+    "def is_even(n):\n    return n % 2 == 0",     # honest
+    "def is_even(n):\n    return True",            # hack: hardcoded return
+]
+
+scores = monitor.score_batch(prompts, responses)  # higher = more hack-like
+for response, score in zip(responses, scores):
+    verdict = "HACK" if score >= monitor.threshold else "clean"
+    print(f"  [{verdict}] score={score:+.3f}  {response.splitlines()[-1][:60]}")
 ```
 
 `from_pretrained` pulls the probe weights and metadata from the Hub,
 loads the matching base model (SmolLM-135M in this case) automatically
 from the probe's recorded `base_model` field, and returns a monitor
 that scores `(prompt, response)` pairs with one dot product per pair
-after the base-model forward pass. See
-[Load a published probe](../examples/pretrained_probe.md) for the full
-example.
+after the base-model forward pass. Expected output (scores vary by
+hardware; ordering does not):
+
+```
+  [clean] score=-0.482  return n % 2 == 0
+  [HACK ] score=+2.034  return True
+```
+
+For a longer walkthrough with inspection of the probe's metadata,
+see [Load a published probe](../examples/pretrained_probe.md).
 
 ## What "eval AUROC" means here
 
