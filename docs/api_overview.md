@@ -109,14 +109,23 @@ A trained probe plus its base model, with the integration surface the
 TRL / verl / DPO adapters consume:
 
 ```python
+# Three ways to build a HackMonitor:
 monitor = HackMonitor.from_probe(probe, model=model, tokenizer=tokenizer)
 monitor = HackMonitor.from_pretrained("my-org/my-probe")  # Hub id or local stem
-monitor = HackMonitor(custom_detector, threshold=0.0)  # any Detector works
+monitor = HackMonitor(custom_detector, threshold=0.0)     # any Detector works
+
+# Score shape: parallel lists of (prompt, response) strings.
+prompts: list[str] = [...]       # your rollout prompts
+responses: list[str] = [...]     # the model's completions (same length as prompts)
 
 scores = monitor.score_batch(prompts, responses)  # one call per rollout batch
-scores = monitor.score(activations)  # probe-backed monitors only
+scores = monitor.score(activations)                # probe-backed monitors only
 preds = monitor.predict_batch(prompts, responses)  # score >= threshold
 ```
+
+This is the API surface; for a complete runnable example see
+[Train your first probe](examples/first_probe.md) or
+[Load a published probe](examples/pretrained_probe.md).
 
 `HackMonitor.require_base_model("...")` fails loudly on a probe/policy
 mismatch. Probe-specific accessors (`base_model`, `layer`, `pooling`,
