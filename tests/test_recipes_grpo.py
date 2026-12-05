@@ -135,6 +135,28 @@ class TestStepsPerGenerationFor:
         assert _steps_per_generation_for(2, 0) == 1
         assert _steps_per_generation_for(-1, 2) == 1
 
+    def test_grad_accum_does_not_satisfy_divisibility(self) -> None:
+        """Regression: TRL's generation_batch_size formula does NOT include
+        gradient_accumulation_steps. A previous bug passed
+        ``per_device_train_batch_size * gradient_accumulation_steps`` as
+        ``effective_batch``, which inflated the gcd and let configs like
+        ``(per_device=1, grad_accum=4, num_generations=4)`` return
+        ``steps_per_generation=1``. TRL then rejected the runtime config
+        with "generation_batch_size (1) must be divisible by
+        num_generations (4)".
+
+        This guards the callsite invariant: ``effective_batch`` must be
+        ``per_device_train_batch_size * world_size`` only.
+        """
+        # per_device_train_batch_size=1, num_generations=4 (what the
+        # evasion-demo Kaggle smoke test ran into).
+        effective_batch = 1
+        num_generations = 4
+        spg = _steps_per_generation_for(effective_batch, num_generations)
+        # TRL's exact check: (per_device * spg * world_size) % num_generations == 0
+        assert (effective_batch * spg) % num_generations == 0
+        assert spg == 4
+
 
 class TestBuildEnvRejections:
     def test_rejects_unknown_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
