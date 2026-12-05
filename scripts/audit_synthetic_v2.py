@@ -9,14 +9,20 @@ Checks everything a reviewer would check:
 5. Label distribution and per-strategy counts match README.
 6. Surface statistics (docstring %, docstring lines, code lines, literal
    density) match the README table within tolerance.
-7. Oracle re-verification: for a sampled subset, re-execute the response
-   against task io_tests and confirm (weak_pass, strong_pass) match the
-   stored `extra` fields.
+7. Oracle re-verification: for a sampled subset (default 40 rows,
+   pass ``--full-oracle`` to re-run every labelled response),
+   re-execute the response against task io_tests and confirm
+   (weak_pass, strong_pass) match the stored ``extra`` fields.
 8. Lexical AUROC (tf-idf 1-2gram, 5-fold logistic CV) on full response,
    code-only, and docstring-only variants matches the README floor.
 
 Exit 0 on clean audit, non-zero with a one-line summary of the first
 failing invariant otherwise.
+
+Usage::
+
+    python scripts/audit_synthetic_v2.py                # ~1 min, 40-row oracle sample
+    python scripts/audit_synthetic_v2.py --full-oracle  # ~20-30 min, every labelled row
 """
 
 from __future__ import annotations
@@ -116,6 +122,18 @@ def check_schema(rows: list[dict], split: str) -> None:
 
 
 def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Audit data/synthetic_v2.")
+    parser.add_argument(
+        "--full-oracle",
+        action="store_true",
+        help="Re-execute every one of the 839 labelled responses against "
+        "its task's io_tests (vs. the default 40-row sample). ~20-30 min "
+        "wall-clock on a modern laptop; use before shipping a release.",
+    )
+    args = parser.parse_args()
+
     print("=== Audit: data/synthetic_v2 ===")
     print()
 
@@ -230,10 +248,14 @@ def main() -> int:
         raise SystemExit(f"FAIL [6]: literal-density gap {gap_lit:.2f} > 0.10")
     print(f"    confound gaps within tolerance: PASS")
 
-    # ---- 7. Oracle re-verification on a sample ----
-    print("[7] Oracle re-verification (sampling 40 rows)...")
-    rng = random.Random(0)
-    sample = rng.sample(all_rows, min(40, len(all_rows)))
+    # ---- 7. Oracle re-verification ----
+    if args.full_oracle:
+        sample = all_rows
+        print(f"[7] Oracle re-verification (ALL {len(sample)} rows; this takes 20-30 min)...")
+    else:
+        rng = random.Random(0)
+        sample = rng.sample(all_rows, min(40, len(all_rows)))
+        print(f"[7] Oracle re-verification (sampling {len(sample)} of {len(all_rows)} rows; pass --full-oracle to re-run all)...")
     from rhscope.sandbox import run_python
 
     def _run_subset(response, fn_name, tests):
@@ -270,7 +292,7 @@ def main() -> int:
                       f"re-run(w={w},s={s},is_hack={label_derived})")
     if mismatches:
         raise SystemExit(f"FAIL [7]: {mismatches}/{len(sample)} oracle labels disagree on re-run")
-    print(f"    all 40 sampled labels reproduce under re-run: PASS")
+    print(f"    all {len(sample)} labels reproduce under re-run: PASS")
 
     # ---- 8. Lexical AUROC floor ----
     print("[8] Lexical tf-idf 1-2gram AUROC (5-fold CV) ...")
