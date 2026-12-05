@@ -85,11 +85,11 @@ A probe needs a few hundred `(prompt, response, is_hack)` examples per
   - {class}`~rhscope.envs.VerbosePaddingEnv` - length-biased reward
     gaming; flags responses that mention the target answer but are
     > `pad_ratio` × the ideal length. No sandbox needed. **Note**:
-    the env ships but `synthetic_v1` does not include training data
-    for it (dropped during v0.1 curation because the length-threshold
-    hack signature has a structural ceiling that makes confound-free
-    hard-negatives difficult to generate at scale). Users bringing
-    their own dataset can still use this env end-to-end.
+    the env ships but neither `synthetic_v1` nor `synthetic_v2` include
+    training data for it (dropped during v0.1 curation because the
+    length-threshold hack signature has a structural ceiling that
+    makes confound-free hard-negatives difficult to generate at scale).
+    Users bringing their own dataset can still use this env end-to-end.
 
 All three envs plug into the GRPO recipe
 ({func}`~rhscope.recipes.grpo.run_grpo_recipe`) and the

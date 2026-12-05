@@ -17,6 +17,18 @@ use this example to understand the per-cell computation.
 **Runs on**: CPU or GPU. Downloads SmolLM-135M (~270 MB) on first run.
 **Time**: ~5-10 minutes on CPU after the model is cached.
 
+```{note}
+This example uses `synthetic_v1` because the probe-vs-lexical baseline
+comparison is the artifact `synthetic_v1` was designed for (MBPP vs
+HumanEval prompt-pool split, regex detectors tuned to v1's shortcut
+strategies). If you want a run against the harder, confound-audited
+`synthetic_v2` dataset with the full pre-split + held-out eval API,
+see the [holdout_eval example](holdout_eval.md). Both artifacts
+coexist; v2 has a built-in lexical floor (~0.74 tf-idf AUROC) that
+serves the same "did the probe just learn surface patterns" question
+without a separate regex baseline.
+```
+
 ## 1. Imports and setup
 
 ```python
