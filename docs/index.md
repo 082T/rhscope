@@ -125,6 +125,7 @@ troubleshooting
 :caption: Research
 
 research/evasion_demo
+research/evasion_scaled
 research/calibration
 ```
 

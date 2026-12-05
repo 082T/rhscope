@@ -1,0 +1,15 @@
+{
+  "id": "rokotorbarina/rhscope-evasion-demo-qwen25",
+  "title": "rhscope evasion demo (Qwen2.5-Coder 3B/7B)",
+  "code_file": "train_demo.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
