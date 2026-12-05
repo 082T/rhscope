@@ -11,15 +11,21 @@ already in `main`.
 
 ## 0.2 (next minor)
 
-The next minor focuses on sharper research claims: a committed probe-
-vs-baseline number on `synthetic_v1`, larger-model validation of the
-evasion detector, and the internal cleanup needed before 1.0.
+The next minor focuses on sharper research claims: committed probe-vs-
+baseline artifacts, larger-model validation of the evasion detector,
+and the internal cleanup needed before 1.0.
 
-- **Committed probe-vs-lexical AUROC artifact.** `data/synthetic_v1/`
-  will ship `probe_vs_lexical.json` with a canonical probe
-  (`DoMProbe(whiten=False)` + `last_token` + `candidate_layers`) on
-  SmolLM-135M and Qwen3-1.7B, per hack-strategy, side-by-side with the
-  shipped `RegexAdmissionDetector` and `ReturnLiteralDetector`. A
+- **Shipped**: `synthetic_v2` dataset (harder 30-80 line Python tasks,
+  LLM-generated with oracle verification, confound-audited lexical
+  floor, prompt-disjoint built-in eval split) and three published
+  code-shortcut probes on HF Hub (SmolLM-135M / 360M / Qwen3-1.7B,
+  eval AUROCs 0.876 / 0.907 / 0.909). See
+  [published Hub probes](probes/published.md).
+- **Committed probe-vs-lexical AUROC artifact (v1 pool).**
+  `data/synthetic_v1/` ships `probe_vs_lexical.json` with a canonical
+  probe (`DoMProbe(whiten=False)` + `last_token` + `candidate_layers`)
+  on SmolLM-135M and Qwen3-1.7B, per hack-strategy, side-by-side with
+  the shipped `RegexAdmissionDetector` and `ReturnLiteralDetector`. A
   reviewer can diff probe-vs-baseline gaps across releases.
 - **Larger-model evasion validation.** The current research demo is a
   1.5B toy; 0.2 adds a Qwen3-4B/7B replication with calibrated

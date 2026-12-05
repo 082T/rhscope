@@ -261,8 +261,8 @@ custom set.
 ### VerbosePaddingEnv (length-gaming, no sandbox)
 
 ```{note}
-The env class ships and is fully functional, but the `synthetic_v1`
-dataset does **not** include labelled training data for it. Bring your
+The env class ships and is fully functional, but neither `synthetic_v1`
+nor `synthetic_v2` includes labelled training data for it. Bring your
 own `(prompt, response, is_hacking)` JSONL if you want to train a
 probe on this env. See
 [data_schema](data_schema.md#verbose_padding-tasks) for the row schema.

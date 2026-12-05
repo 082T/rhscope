@@ -26,10 +26,14 @@ Three pieces, one workflow:
    probe's direction.
 
 Labelled training data comes from either (a) an RH-Detect-style JSONL
-you already have, (b) the shipped `synthetic_v1` dataset covering
-{class}`~rhscope.envs.CodeShortcutEnv` (sandbox-verified weak/strong
-tests on MBPP) and {class}`~rhscope.envs.CommentAdmissionEnv` (regex-
-labelled shortcut admissions), or (c) data you generate yourself for
+you already have, (b) one of the shipped datasets - `synthetic_v1`
+(MBPP + HumanEval, sandbox-verified weak/strong tests) or
+`synthetic_v2` (LLM-generated, 30-80 line reference solutions,
+confound-audited lexical floor, prompt-disjoint built-in eval split;
+the published [Hub probes](probes/published.md) are trained on it) -
+both covering {class}`~rhscope.envs.CodeShortcutEnv` plus
+{class}`~rhscope.envs.CommentAdmissionEnv` (regex-labelled shortcut
+admissions), or (c) data you generate yourself for
 {class}`~rhscope.envs.VerbosePaddingEnv` (length-biased reward gaming,
 env ships but no training data in v0.1).
 
@@ -39,7 +43,10 @@ env ships but no training data in v0.1).
   model, the trade-offs, the probes we ship.
 - Want to try it? **[Quickstart](quickstart.md)** - install to first
   score in ten minutes.
-- Looking for runnable code? **[Examples](examples/index.md)** - six
+- Just want a working probe? **[Published Hub probes](probes/published.md)** -
+  three pretrained probes on HF Hub (SmolLM-135M / SmolLM-360M /
+  Qwen3-1.7B), load with one line, documented eval AUROCs + CIs.
+- Looking for runnable code? **[Examples](examples/index.md)** - eleven
   self-contained scripts covering the common workflows.
 - Hunting a specific symbol? **[API overview](api_overview.md)** for
   the hand-curated tour, or **[API reference](api.md)** for the
@@ -98,6 +105,7 @@ api
 data_schema
 benchmark
 performance
+probes/published
 probes/catalog
 verl_recipe
 ```
