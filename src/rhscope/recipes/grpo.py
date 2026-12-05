@@ -304,19 +304,23 @@ def _lookup(env: BaseEnv, task_id: str) -> Any:  # pragma: no cover - defensive 
 def _steps_per_generation_for(effective_batch: int, num_generations: int) -> int:
     """Return the smallest ``steps_per_generation`` TRL will accept.
 
-    TRL 1.19+ computes ``generation_batch_size = per_device_train_batch_size
-    * gradient_accumulation_steps * steps_per_generation`` and validates
-    that ``generation_batch_size % num_generations == 0``. For divisibility
-    the invariant is ``(effective_batch * steps_per_generation) %
-    num_generations == 0``; the smallest ``steps_per_generation`` that
-    satisfies this is ``num_generations // gcd(effective_batch,
-    num_generations)``. On a healthy config (``effective_batch`` divisible
-    by ``num_generations``) this returns ``1``.
+    Modern TRL computes ``generation_batch_size =
+    per_device_train_batch_size * steps_per_generation * world_size``
+    (``gradient_accumulation_steps`` does NOT appear in this product -
+    it only affects the optimizer step cadence) and validates that
+    ``generation_batch_size % num_generations == 0``. So the divisor
+    we must satisfy is ``effective_batch =
+    per_device_train_batch_size * world_size``, and the smallest
+    ``steps_per_generation`` that makes the product divisible by
+    ``num_generations`` is ``num_generations // gcd(effective_batch,
+    num_generations)``.
 
-    The previous ``ceil(num_generations / effective_batch)`` only
-    guaranteed ``product >= num_generations``, not divisibility - so
-    realistic 12 GB configs like ``(2, 3)`` returned 2 (product 4,
-    4 % 3 != 0) and TRL still rejected the config at runtime.
+    Historical bug: callers used to pass ``per_device_train_batch_size
+    * gradient_accumulation_steps`` as ``effective_batch``, which
+    inflated the gcd and returned 1 when the real
+    ``generation_batch_size`` was still not divisible. TRL would then
+    reject the config at runtime with "generation_batch_size (N) must
+    be divisible by num_generations (K)".
     """
     if effective_batch <= 0 or num_generations <= 0:
         return 1  # defensive; Pydantic validation prevents this in practice
@@ -344,9 +348,11 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
             config.grpo.warmup_ratio,
             config.grpo.max_steps,
         )
-    effective_batch = (
-        config.grpo.per_device_train_batch_size * config.grpo.gradient_accumulation_steps
-    )
+    # TRL's generation_batch_size formula does NOT include
+    # gradient_accumulation_steps - only per_device_train_batch_size,
+    # steps_per_generation, and world_size. Single-process runs have
+    # world_size=1, so effective_batch is just the per-device batch.
+    effective_batch = config.grpo.per_device_train_batch_size
     steps_per_generation = _steps_per_generation_for(effective_batch, config.grpo.num_generations)
     if steps_per_generation > 1:
         logger.info(
