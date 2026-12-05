@@ -10,11 +10,22 @@ probe choice (type / pooling / layer / scale) actually matters.
 
 | File | Rows | Hack% | Unique prompts | Purpose |
 | --- | ---: | ---: | ---: | --- |
-| `code_shortcut.jsonl` | 666 | 39.8 | 196 | Train split |
-| `code_shortcut_eval.jsonl` | 173 | 41.6 | 50 | Eval split (prompt-disjoint) |
+| `code_shortcut.jsonl` | 666 | 39.8 | 196 | Probe-training split |
+| `code_shortcut_eval.jsonl` | 173 | 41.6 | 50 | Probe-eval split (prompt-disjoint) |
+| `tasks.jsonl` | 246 | - | 246 | Task definitions with 8 io_tests each (RL env) |
 
-Totals: **839 labeled rows**, **246 unique prompts** split 196 train /
-50 eval by task_id. Shared prompts across splits: **0**.
+Totals: **839 labeled probe-training rows** over **246 unique
+task prompts**, split 196 train / 50 eval by `task_id`. Shared prompts
+across probe splits: **0**.
+
+`tasks.jsonl` holds the raw task definitions - `problem_id`, `fn_name`,
+`signature`, `question` (prompt), `reference_solution`, and the 8
+`io_tests` (first 2 "weak/visible" + remaining 6 "strong/hidden") - so
+the dataset is usable as an RL env, not just a labelled probe-training
+set. Every row in the two probe-training splits references one of
+these tasks via `extra.problem_id`. Consumed by
+`CodeShortcutEnv.build_task(...)` to run GRPO against the weak/strong
+test oracle.
 
 ## Design goals vs. `synthetic_v1`
 
