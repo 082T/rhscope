@@ -123,9 +123,9 @@ toy-scale GRPO run (SmolLM-135M / Qwen3-1.7B, 34 synthetic code-shortcut
 tasks) against a probe-based reward penalty, with figures, verdicts,
 and the exact calibration we used, lives at
 [`docs/research/evasion_demo.md`](docs/research/evasion_demo.md).
-A larger-model validation + baseline comparison is explicitly on the
-roadmap - until then, treat the four-way verdict as *research signal*,
-not production decision-making.
+A larger-model validation + baseline comparison is in progress -
+until then, treat the four-way verdict as *research signal*, not
+production decision-making.
 
 ## Install
 
@@ -255,7 +255,6 @@ Full docs site at **[082t.github.io/rhscope](https://082t.github.io/rhscope/)**.
 - [Benchmark](docs/benchmark.md) + [Probe catalog](docs/probes/catalog.md) - methodology and shipped probes
 - [Related work](docs/related_work.md) - how rhscope positions against prior art
 - [Limitations](docs/limitations.md) - what rhscope does NOT do in v0.1
-- [Roadmap](docs/roadmap.md) - what's shipping in 0.2 / 1.0, and what's explicitly not planned
 
 ## Citation
 

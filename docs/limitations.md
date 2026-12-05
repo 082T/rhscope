@@ -34,8 +34,7 @@ Explicit non-goals:
    Other RLHF stacks need a thin adapter over
    {class}`~rhscope.integrations.base.MonitorPenaltyAdapter` - the
    primitive is backend-agnostic by design; the published recipes are
-   not. Additional recipe pages (OpenRLHF, NeMo-RL) are on the
-   [roadmap](roadmap.md#10).
+   not.
 
 ## Known failure modes of the detection signal
 
