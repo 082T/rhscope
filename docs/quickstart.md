@@ -181,7 +181,7 @@ Everything from here is "adapt this to your real setup":
 
 ## Next
 
-- [Examples](examples/index.md) - six self-contained, runnable scripts
+- [Examples](examples/index.md) - self-contained, runnable scripts
   covering the common workflows.
 - [API overview](api_overview.md) - the complete public surface,
   grouped by use case.

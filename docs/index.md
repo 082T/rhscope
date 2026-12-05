@@ -46,7 +46,7 @@ env ships but no training data in v0.1).
 - Just want a working probe? **[Published Hub probes](probes/published.md)** -
   three pretrained probes on HF Hub (SmolLM-135M / SmolLM-360M /
   Qwen3-1.7B), load with one line, documented eval AUROCs + CIs.
-- Looking for runnable code? **[Examples](examples/index.md)** - eleven
+- Looking for runnable code? **[Examples](examples/index.md)** -
   self-contained scripts covering the common workflows.
 - Hunting a specific symbol? **[API overview](api_overview.md)** for
   the hand-curated tour, or **[API reference](api.md)** for the

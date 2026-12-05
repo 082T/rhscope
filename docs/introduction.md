@@ -167,7 +167,7 @@ monitor-evasion literature is under
 
 - [Quickstart](quickstart.md) - ten minutes from `pip install` to a
   first hacking score, with every CLI and Python entry point you need.
-- [Examples](examples/index.md) - six self-contained runnable scripts,
+- [Examples](examples/index.md) - self-contained runnable scripts,
   one per common workflow.
 - [API overview](api_overview.md) - the complete public surface,
   module by module.

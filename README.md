@@ -250,7 +250,7 @@ Full docs site at **[082t.github.io/rhscope](https://082t.github.io/rhscope/)**.
 
 - [Introduction](docs/introduction.md) - what rhscope is, when to use it, mental model
 - [Quickstart](docs/quickstart.md) - install to first score in 10 minutes
-- [Examples](docs/examples/index.md) - six self-contained runnable scripts
+- [Examples](docs/examples/index.md) - self-contained runnable scripts
 - [API overview](docs/api_overview.md) - complete public surface
 - [Benchmark](docs/benchmark.md) + [Probe catalog](docs/probes/catalog.md) - methodology and shipped probes
 - [Related work](docs/related_work.md) - how rhscope positions against prior art
