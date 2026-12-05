@@ -1,5 +1,5 @@
 {
-  "id": "rokotorbarina/rhscope-evasion-demo-qwen25",
+  "id": "rokotorbarina/rhscope-evasion-demo-qwen2-5-coder-3b-7b",
   "title": "rhscope evasion demo (Qwen2.5-Coder 3B/7B)",
   "code_file": "train_demo.ipynb",
   "language": "python",
