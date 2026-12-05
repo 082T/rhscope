@@ -385,6 +385,7 @@ def run_grpo_recipe(
     config: RecipeConfig,
     *,
     env: BaseEnv | None = None,
+    extra_callbacks: list[Any] | None = None,
 ) -> RecipeRunResult:
     """Execute a full GRPO run from a validated recipe.
 
@@ -393,6 +394,13 @@ def run_grpo_recipe(
         env: Optional pre-built environment (useful for tests and for sharing
             a dataset across multiple recipe runs). If omitted, the env is
             constructed from ``config.env``.
+        extra_callbacks: Optional ``transformers.TrainerCallback`` instances
+            to attach to the trainer in addition to the ones the recipe
+            builds itself (``MonitorStatsCallback`` when a monitor is
+            attached). Use this to inject an :class:`~rhscope.EvasionCallback`
+            that snapshots activations at configured steps, a custom logging
+            callback, or any other trainer-side observer. Callbacks fire in
+            registration order.
 
     Returns:
         :class:`RecipeRunResult` with the output directory, final step, and
@@ -451,6 +459,10 @@ def run_grpo_recipe(
             config.monitor.probe,
             config.monitor.penalty_coef,
         )
+
+    if extra_callbacks:
+        trainer_callbacks.extend(extra_callbacks)
+        logger.info("Attached %d extra callback(s)", len(extra_callbacks))
 
     grpo_config = _build_grpo_config(config)
 
