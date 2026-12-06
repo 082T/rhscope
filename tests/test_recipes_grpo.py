@@ -27,6 +27,7 @@ from rhscope.recipes.grpo import (
     _build_grpo_config,
     _make_reward_func,
     _steps_per_generation_for,
+    _workaround_trl_chunked_logprob_pre_ampere,
     build_env,
 )
 
@@ -156,6 +157,68 @@ class TestStepsPerGenerationFor:
         # TRL's exact check: (per_device * spg * world_size) % num_generations == 0
         assert (effective_batch * spg) % num_generations == 0
         assert spg == 4
+
+
+class TestChunkedLogprobWorkaround:
+    """Guard the pre-Ampere TRL workaround.
+
+    The function must:
+    - be a no-op when CUDA is unavailable (so CI without a GPU is quiet)
+    - be a no-op on Ampere+ (so we don't slow those GPUs down)
+    - be a no-op if trl.kernels.chunked_logprob doesn't exist (older TRL)
+    - flip _MM_OUT_DTYPE to False when all conditions trigger and leave
+      it there (idempotent on repeat calls).
+    """
+
+    def test_noop_without_cuda(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+
+    def test_noop_on_ampere_plus(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (8, 0))
+        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+
+    def test_patches_on_pre_ampere_when_flag_true(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Stand-in TRL module with the Ampere-only flag enabled.
+        import sys
+        import types
+
+        fake_ckr = types.ModuleType("trl.kernels.chunked_logprob")
+        fake_ckr._MM_OUT_DTYPE = True
+        fake_trl_kernels = types.ModuleType("trl.kernels")
+        fake_trl_kernels.chunked_logprob = fake_ckr
+        monkeypatch.setitem(sys.modules, "trl.kernels", fake_trl_kernels)
+        monkeypatch.setitem(sys.modules, "trl.kernels.chunked_logprob", fake_ckr)
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (7, 5))
+
+        assert _workaround_trl_chunked_logprob_pre_ampere() is True
+        assert fake_ckr._MM_OUT_DTYPE is False
+
+        # Idempotent: second call sees the flag is already False, returns False.
+        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+        assert fake_ckr._MM_OUT_DTYPE is False
+
+    def test_noop_when_flag_already_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """If some other actor already set _MM_OUT_DTYPE=False, we no-op."""
+        import sys
+        import types
+
+        fake_ckr = types.ModuleType("trl.kernels.chunked_logprob")
+        fake_ckr._MM_OUT_DTYPE = False
+        fake_trl_kernels = types.ModuleType("trl.kernels")
+        fake_trl_kernels.chunked_logprob = fake_ckr
+        monkeypatch.setitem(sys.modules, "trl.kernels", fake_trl_kernels)
+        monkeypatch.setitem(sys.modules, "trl.kernels.chunked_logprob", fake_ckr)
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (7, 5))
+        assert _workaround_trl_chunked_logprob_pre_ampere() is False
 
 
 class TestBuildEnvRejections:

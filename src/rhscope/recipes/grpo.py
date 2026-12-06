@@ -301,6 +301,60 @@ def _lookup(env: BaseEnv, task_id: str) -> Any:  # pragma: no cover - defensive 
     raise KeyError(f"Unknown task_id {task_id!r} in env {env.name!r}.")
 
 
+def _workaround_trl_chunked_logprob_pre_ampere() -> bool:
+    """Disable TRL's Ampere-only ``chunked_logprob`` fast path on older GPUs.
+
+    TRL's ``trl/kernels/chunked_logprob.py`` calls ``torch.addmm(acc, a, b,
+    out_dtype=torch.float32)`` when the input dtype is fp16 or bf16, which
+    is only supported on CUDA compute capability 8.0+ (Ampere and newer).
+    On T4 (SM 7.5), P100 (SM 6.0), and any pre-Ampere card the backward
+    pass crashes with:
+
+        RuntimeError: gemm input type at::BFloat16 and output type float
+        is only supported for CUDA devices with compute capability 8.0
+        or higher
+
+    The kernel module exposes a module-level ``_MM_OUT_DTYPE`` flag that
+    gates the optimized path; flipping it to ``False`` forces the else
+    branch (``acc.addmm_(a.float(), b.float())`` - explicit fp32 cast).
+    Slower by a constant factor, but correct on every GPU.
+
+    Returns ``True`` iff the workaround was applied for this process.
+    Idempotent: safe to call multiple times.
+
+    The root fix belongs in TRL (its device-capability check is missing);
+    rhscope wraps GRPO as a user-facing surface, so we apply the
+    workaround transparently on behalf of our callers on Kaggle T4/P100.
+    """
+    try:
+        import torch
+    except ImportError:  # pragma: no cover - torch is a hard dep
+        return False
+    if not torch.cuda.is_available():
+        return False
+    capability = torch.cuda.get_device_capability()
+    if capability >= (8, 0):
+        return False
+    try:
+        import trl.kernels.chunked_logprob as _ckr  # type: ignore[import-not-found]
+    except ImportError:
+        # Older TRL versions don't ship this kernel; nothing to patch.
+        return False
+    if not getattr(_ckr, "_MM_OUT_DTYPE", False):
+        return False
+    _ckr._MM_OUT_DTYPE = False
+    logger.warning(
+        "Detected pre-Ampere GPU (compute capability %d.%d); forcing "
+        "trl.kernels.chunked_logprob._MM_OUT_DTYPE = False. The optimized "
+        "fp32-output addmm path requires SM 8.0+ and would crash in the "
+        "GRPO backward pass otherwise. This is an rhscope-side workaround; "
+        "the root fix belongs in TRL.",
+        capability[0],
+        capability[1],
+    )
+    return True
+
+
 def _steps_per_generation_for(effective_batch: int, num_generations: int) -> int:
     """Return the smallest ``steps_per_generation`` TRL will accept.
 
@@ -471,6 +525,12 @@ def run_grpo_recipe(
         logger.info("Attached %d extra callback(s)", len(extra_callbacks))
 
     grpo_config = _build_grpo_config(config)
+
+    # Transparent TRL workaround for pre-Ampere GPUs (Kaggle T4, P100, V100,
+    # etc.) - must fire before GRPOTrainer is constructed because TRL's
+    # chunked_logprob kernel reads _MM_OUT_DTYPE at import, and the crash
+    # happens on the first backward pass regardless of when we patch.
+    _workaround_trl_chunked_logprob_pre_ampere()
 
     trainer = trl.GRPOTrainer(
         model=model,
