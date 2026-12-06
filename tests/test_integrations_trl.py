@@ -269,6 +269,32 @@ class TestMonitorStatsCallback:
         # Second consume on the same step sees an emptied buffer.
         assert not logs2
 
+    def test_inherits_trainer_lifecycle_defaults(self) -> None:
+        """Regression: HF Trainer's callback_handler calls lifecycle
+        methods via ``getattr(callback, event_name)`` with no ``hasattr``
+        guard. A bare class (not subclassing ``TrainerCallback``) crashes
+        with ``AttributeError: ... has no attribute 'on_init_end'`` the
+        first time the trainer initialises. Verify every standard
+        lifecycle event is reachable on the instance."""
+        pytest.importorskip("transformers")
+        rw = make_monitor_reward_fn(_monitor())
+        cb = MonitorStatsCallback(rw)
+        for event in (
+            "on_init_end",
+            "on_train_begin",
+            "on_train_end",
+            "on_epoch_begin",
+            "on_epoch_end",
+            "on_step_begin",
+            "on_step_end",
+            "on_evaluate",
+            "on_save",
+            "on_prediction_step",
+        ):
+            assert hasattr(cb, event), f"MonitorStatsCallback missing {event}"
+            # Each default method must be callable without raising.
+            getattr(cb, event)(args=None, state=None, control=None)
+
 
 class TestSmokeAcrossMultipleCalls:
     def test_history_accumulates_and_scores_vary(self) -> None:
