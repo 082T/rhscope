@@ -256,15 +256,47 @@ def make_monitor_reward_fn(
     )
 
 
-class MonitorStatsCallback:
+def _trainer_callback_base() -> type:
+    """Return the real ``transformers.TrainerCallback`` or a tiny shim.
+
+    ``MonitorStatsCallback`` must be a real ``TrainerCallback`` subclass
+    at runtime: modern HF Trainer's callback_handler dispatches events
+    via ``getattr(callback, event_name)`` with no ``hasattr`` guard, so a
+    plain class crashes with ``AttributeError: ... has no attribute
+    'on_init_end'`` the first time the trainer initialises. Inheriting
+    from ``TrainerCallback`` picks up every lifecycle hook as a no-op,
+    and we override only ``on_log``.
+
+    Transformers is an optional dependency of rhscope's TRL extra but
+    the top-level module shouldn't crash at import for users who only
+    want the heuristic baselines, so we fall back to a shim with
+    ``__getattr__`` that returns a no-op for any lifecycle event.
+    """
+    try:
+        from transformers import TrainerCallback
+    except ImportError:  # pragma: no cover - transformers is an optional extra
+        class _NoopTrainerCallback:
+            def __getattr__(self, name: str) -> Any:
+                if name.startswith("on_"):
+                    return lambda *_a, **_k: None
+                raise AttributeError(name)
+
+        return _NoopTrainerCallback
+    return TrainerCallback
+
+
+class MonitorStatsCallback(_trainer_callback_base()):
     """Trainer callback that injects buffered monitor metrics into ``on_log``.
 
     Pass this to ``GRPOTrainer(callbacks=[...])`` to have monitor scores
     appear in the trainer's own log stream (and therefore in whichever
     ``report_to`` backend is configured) without opening a second writer.
+    Inherits every other lifecycle method (``on_init_end``, ``on_step_end``,
+    ``on_train_begin``, ...) as a no-op from ``transformers.TrainerCallback``.
     """
 
     def __init__(self, reward_fn: MonitorRewardFn) -> None:
+        super().__init__()
         self._stats = reward_fn.stats
 
     def on_log(
