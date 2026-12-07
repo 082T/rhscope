@@ -47,6 +47,25 @@ class TestModelConfig:
         with pytest.raises(ValidationError):
             ModelConfig(name_or_path="foo", dtype="float128")  # type: ignore[arg-type]
 
+    def test_load_in_4bit_defaults_off(self) -> None:
+        m = ModelConfig(name_or_path="foo/bar")
+        assert m.load_in_4bit is False
+        assert m.load_in_8bit is False
+
+    def test_load_in_4bit_accepts_true(self) -> None:
+        m = ModelConfig(name_or_path="foo/bar", load_in_4bit=True)
+        assert m.load_in_4bit is True
+        assert m.load_in_8bit is False
+
+    def test_load_in_8bit_accepts_true(self) -> None:
+        m = ModelConfig(name_or_path="foo/bar", load_in_8bit=True)
+        assert m.load_in_4bit is False
+        assert m.load_in_8bit is True
+
+    def test_rejects_both_quantization_flags(self) -> None:
+        with pytest.raises(ValidationError, match="mutually exclusive"):
+            ModelConfig(name_or_path="foo/bar", load_in_4bit=True, load_in_8bit=True)
+
 
 class TestLoRAConfig:
     def test_default_target_modules(self) -> None:
