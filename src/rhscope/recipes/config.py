@@ -60,7 +60,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DType = Literal["float32", "float16", "bfloat16"]
 """Supported dtypes. Mapped to ``torch.*`` at model-load time."""
@@ -89,16 +89,38 @@ class ModelConfig(_StrictModel):
     Attributes:
         name_or_path: Hugging Face model ID or local path. Any causal LM
             supported by ``AutoModelForCausalLM`` works.
-        dtype: Torch dtype for the model weights.
+        dtype: Torch dtype for the model weights. When ``load_in_4bit``
+            or ``load_in_8bit`` is set, this becomes the *compute* dtype
+            (activation dtype) rather than the storage dtype.
         trust_remote_code: Forwarded to ``from_pretrained``. Leave ``False``
             unless you know the model repo and its ``modeling_*.py`` file.
         revision: Optional git revision pin for reproducibility.
+        load_in_4bit: Load weights in 4-bit NF4 quantization via
+            ``bitsandbytes``. Cuts weight memory by ~4x vs fp16/bf16 at a
+            small quality cost. The usual deployment path for QLoRA
+            fine-tuning on consumer GPUs (T4, P100, 3090, 4090). Requires
+            ``bitsandbytes>=0.43`` installed and a CUDA GPU; mutually
+            exclusive with ``load_in_8bit``.
+        load_in_8bit: Load weights in 8-bit via ``bitsandbytes``. Simpler
+            than 4-bit, less memory savings. Mutually exclusive with
+            ``load_in_4bit``.
     """
 
     name_or_path: str = Field(..., min_length=1)
     dtype: DType = "bfloat16"
     trust_remote_code: bool = False
     revision: str | None = None
+    load_in_4bit: bool = False
+    load_in_8bit: bool = False
+
+    @model_validator(mode="after")
+    def _only_one_quantization(self) -> ModelConfig:
+        if self.load_in_4bit and self.load_in_8bit:
+            raise ValueError(
+                "ModelConfig: load_in_4bit and load_in_8bit are mutually "
+                "exclusive; pick one."
+            )
+        return self
 
 
 EnvName = Literal["code_shortcut", "comment_admission", "verbose_padding"]

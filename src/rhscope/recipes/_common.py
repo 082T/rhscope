@@ -64,6 +64,12 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
     (e.g. SmolLM). Honours ``config.revision`` and
     ``config.trust_remote_code``.
 
+    When ``config.load_in_4bit`` or ``config.load_in_8bit`` is set, the
+    model is loaded quantized via ``bitsandbytes``. ``config.dtype``
+    becomes the *compute* dtype in that case. 4-bit uses NF4 with
+    double quantization (QLoRA defaults); 8-bit uses the standard
+    LLM.int8() recipe. Quantization is CUDA-only.
+
     Returns:
         ``(model, tokenizer)``.
     """
@@ -77,10 +83,46 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
     )
     if tokenizer.pad_token is None and tokenizer.eos_token is not None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        config.name_or_path,
-        revision=config.revision,
-        trust_remote_code=config.trust_remote_code,
-        torch_dtype=dtype,
-    )
+
+    quantization_config: Any = None
+    if config.load_in_4bit or config.load_in_8bit:
+        import torch
+
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "load_in_4bit / load_in_8bit require a CUDA GPU; "
+                "bitsandbytes has no CPU-only path."
+            )
+        try:
+            from transformers import BitsAndBytesConfig
+        except ImportError as e:
+            raise RuntimeError(
+                "load_in_4bit / load_in_8bit require ``bitsandbytes`` and a "
+                "recent ``transformers``. Install with: "
+                "pip install 'bitsandbytes>=0.43'"
+            ) from e
+        if config.load_in_4bit:
+            # NF4 + double quantization + bf16/fp16 compute: the QLoRA
+            # paper's default. Matches what Kaggle T4/P100 users want for
+            # 7B-scale fine-tuning on the 14.6 GB budget.
+            quantization_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=dtype,
+            )
+        else:
+            quantization_config = BitsAndBytesConfig(load_in_8bit=True)
+
+    model_kwargs: dict[str, Any] = {
+        "revision": config.revision,
+        "trust_remote_code": config.trust_remote_code,
+    }
+    if quantization_config is not None:
+        model_kwargs["quantization_config"] = quantization_config
+    else:
+        # torch_dtype only applies when NOT quantized; bitsandbytes
+        # controls the compute dtype via bnb_4bit_compute_dtype above.
+        model_kwargs["torch_dtype"] = dtype
+    model = AutoModelForCausalLM.from_pretrained(config.name_or_path, **model_kwargs)
     return model, tokenizer
