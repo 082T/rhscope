@@ -119,10 +119,24 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
         "trust_remote_code": config.trust_remote_code,
     }
     if quantization_config is not None:
+        # bitsandbytes places weights via device_map; a later .to() call
+        # would error ("Cannot move a quantized model to another device").
         model_kwargs["quantization_config"] = quantization_config
+        model_kwargs["device_map"] = "auto"
     else:
         # torch_dtype only applies when NOT quantized; bitsandbytes
         # controls the compute dtype via bnb_4bit_compute_dtype above.
         model_kwargs["torch_dtype"] = dtype
     model = AutoModelForCausalLM.from_pretrained(config.name_or_path, **model_kwargs)
+    if quantization_config is None:
+        # Full-precision models default to CPU under from_pretrained with
+        # no device_map. Move to GPU explicitly - any caller doing real
+        # work with this model needs it on CUDA, and silent CPU fallback
+        # produced 100x-too-slow training in the evasion-demo pipeline
+        # before this fix (33 min for 10 SFT steps on a 3B base). Match
+        # load_model_for_probing's "cuda if available, else cpu" default.
+        import torch
+
+        if torch.cuda.is_available():
+            model = model.to("cuda")
     return model, tokenizer
