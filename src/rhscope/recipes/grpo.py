@@ -446,6 +446,8 @@ def run_grpo_recipe(
     *,
     env: BaseEnv | None = None,
     extra_callbacks: list[Any] | None = None,
+    model: Any = None,
+    tokenizer: Any = None,
 ) -> RecipeRunResult:
     """Execute a full GRPO run from a validated recipe.
 
@@ -461,12 +463,22 @@ def run_grpo_recipe(
             that snapshots activations at configured steps, a custom logging
             callback, or any other trainer-side observer. Callbacks fire in
             registration order.
+        model: Optional pre-constructed causal LM. When supplied, ``config.model``
+            is used only for ``base_model_name`` bookkeeping; weights come
+            from the given ``model`` instance. Use this when
+            :func:`~rhscope.recipes._common.load_base_model`'s built-in options
+            (full-precision, 4-bit, 8-bit via ``bitsandbytes``) don't cover
+            your setup - GPTQ or AWQ quantized checkpoints, pre-merged LoRA
+            adapters, a model that was further-fine-tuned outside rhscope, etc.
+            Must be passed together with ``tokenizer``.
+        tokenizer: Required when ``model`` is supplied.
 
     Returns:
         :class:`RecipeRunResult` with the output directory, final step, and
         the hacking rate measured on the env's eval split (if non-empty).
 
     Raises:
+        ValueError: If only one of ``model`` / ``tokenizer`` is supplied.
         RuntimeError: If TRL or PEFT are not installed, or if the environment
             is empty.
     """
@@ -477,7 +489,21 @@ def run_grpo_recipe(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info("Loading base model %s", config.model.name_or_path)
-    model, tokenizer = load_base_model(config.model)
+    # Caller-supplied (model, tokenizer) bypasses load_base_model entirely.
+    # Escape hatch for setups load_base_model can't express: GPTQ / AWQ
+    # quantized checkpoints, pre-merged LoRA, externally-fine-tuned bases.
+    if (model is None) ^ (tokenizer is None):
+        raise ValueError(
+            "run_grpo_recipe: ``model`` and ``tokenizer`` must be supplied "
+            "together; got only one."
+        )
+    if model is None:
+        model, tokenizer = load_base_model(config.model)
+    else:
+        logger.info(
+            "Using caller-supplied model + tokenizer; config.model is "
+            "metadata-only on this run."
+        )
     if config.lora.enabled:
         logger.info(
             "Wrapping model with LoRA (r=%d, alpha=%d, target_modules=%s)",
