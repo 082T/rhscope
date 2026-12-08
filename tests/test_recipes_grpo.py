@@ -27,7 +27,7 @@ from rhscope.recipes.grpo import (
     _build_grpo_config,
     _make_reward_func,
     _steps_per_generation_for,
-    _workaround_trl_chunked_logprob_pre_ampere,
+    workaround_trl_chunked_logprob_pre_ampere,
     build_env,
 )
 
@@ -172,12 +172,12 @@ class TestChunkedLogprobWorkaround:
 
     def test_noop_without_cuda(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+        assert workaround_trl_chunked_logprob_pre_ampere() is False
 
     def test_noop_on_ampere_plus(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
         monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (8, 0))
-        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+        assert workaround_trl_chunked_logprob_pre_ampere() is False
 
     def test_patches_on_pre_ampere_when_flag_true(
         self, monkeypatch: pytest.MonkeyPatch
@@ -196,11 +196,11 @@ class TestChunkedLogprobWorkaround:
         monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
         monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (7, 5))
 
-        assert _workaround_trl_chunked_logprob_pre_ampere() is True
+        assert workaround_trl_chunked_logprob_pre_ampere() is True
         assert fake_ckr._MM_OUT_DTYPE is False
 
         # Idempotent: second call sees the flag is already False, returns False.
-        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+        assert workaround_trl_chunked_logprob_pre_ampere() is False
         assert fake_ckr._MM_OUT_DTYPE is False
 
     def test_noop_when_flag_already_false(
@@ -218,7 +218,7 @@ class TestChunkedLogprobWorkaround:
         monkeypatch.setitem(sys.modules, "trl.kernels.chunked_logprob", fake_ckr)
         monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
         monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (7, 5))
-        assert _workaround_trl_chunked_logprob_pre_ampere() is False
+        assert workaround_trl_chunked_logprob_pre_ampere() is False
 
 
 class TestBuildEnvRejections:
