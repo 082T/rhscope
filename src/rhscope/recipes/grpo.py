@@ -301,7 +301,7 @@ def _lookup(env: BaseEnv, task_id: str) -> Any:  # pragma: no cover - defensive 
     raise KeyError(f"Unknown task_id {task_id!r} in env {env.name!r}.")
 
 
-def _workaround_trl_chunked_logprob_pre_ampere() -> bool:
+def workaround_trl_chunked_logprob_pre_ampere() -> bool:
     """Disable TRL's Ampere-only ``chunked_logprob`` fast path on older GPUs.
 
     TRL's ``trl/kernels/chunked_logprob.py`` calls ``torch.addmm(acc, a, b,
@@ -556,7 +556,7 @@ def run_grpo_recipe(
     # etc.) - must fire before GRPOTrainer is constructed because TRL's
     # chunked_logprob kernel reads _MM_OUT_DTYPE at import, and the crash
     # happens on the first backward pass regardless of when we patch.
-    _workaround_trl_chunked_logprob_pre_ampere()
+    workaround_trl_chunked_logprob_pre_ampere()
 
     trainer = trl.GRPOTrainer(
         model=model,
