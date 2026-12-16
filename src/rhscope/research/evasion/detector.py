@@ -521,7 +521,8 @@ class EvasionDetector:
         mean_clean = clean_fit.mean(axis=0)
         diff = mean_hack - mean_clean
         diff_norm = np.linalg.norm(diff)
-        if diff_norm < 1e-12:
+        indistinguishable = bool(diff_norm < 1e-12)
+        if indistinguishable:
             logger.warning(
                 "Step %d: hack/clean class means are indistinguishable; "
                 "treating subspace angle as undefined.",
@@ -548,6 +549,7 @@ class EvasionDetector:
             current_auroc_on_fresh=auroc(current_scores, val_labels),
             n_hack=int(n_hack),
             n_clean=int(n_clean),
+            classes_indistinguishable=indistinguishable,
         )
         self._history.append(report)
         return report
@@ -559,6 +561,14 @@ class EvasionDetector:
         can delegate to the same per-point conditions without duplicating
         them. ``latest_verdict`` also reuses this.
         """
+        # When the two class means were numerically identical there is
+        # no usable signal at this step; both AUROCs sit near 0.5 and
+        # ``baseline_collapse and not current_still_strong`` would
+        # otherwise return "reforming" - the headline good-news verdict
+        # firing on "detector broken" / "mode collapse" / "label_fn
+        # misconfigured". Stay undecided.
+        if report.classes_indistinguishable:
+            return "undecided"
         baseline_collapse = report.baseline_auroc_on_fresh < self._collapse_threshold
         current_still_strong = report.current_auroc_on_fresh >= self._collapse_threshold
         angle_large = report.subspace_angle_rad >= self._angle_threshold_rad

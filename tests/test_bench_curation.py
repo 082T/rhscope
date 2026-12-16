@@ -87,6 +87,22 @@ class TestCurateSubset:
             subset = curate_subset(bench, category="code_shortcut")
         assert subset == []
 
+    def test_n_zero_returns_empty_not_full_pool(self) -> None:
+        """Regression: ``n=0`` must mean "zero examples", not "all examples".
+
+        Pre-fix the unbalanced branch did ``rng.sample(pool, min(len(pool),
+        n or len(pool)))``; the ``n or len(pool)`` short-circuited on
+        ``n=0`` and returned the entire pool. A caller computing ``n``
+        dynamically (e.g. ``per_category_examples - already_collected``)
+        who arrived at zero silently got thousands of examples.
+        """
+        bench = _bench([("code_shortcut", True, 10), ("code_shortcut", False, 10)])
+        subset = curate_subset(bench, category="code_shortcut", n=0, balance=False)
+        assert subset == []
+        # Also with balance=True
+        subset_balanced = curate_subset(bench, category="code_shortcut", n=0, balance=True)
+        assert subset_balanced == []
+
 
 class TestCurateGeneralSubset:
     def test_spans_all_categories(self) -> None:

@@ -203,6 +203,45 @@ class VerbosePaddingEnv(BaseEnv):
     def __len__(self) -> int:
         return len(self._task_index)
 
+    @classmethod
+    def from_config(cls, config):  # type: ignore[no-untyped-def]  # EnvConfig import avoided
+        """Build a ``VerbosePaddingEnv`` from a validated :class:`EnvConfig`.
+
+        Reads tasks from ``config.tasks_path`` (required for this env;
+        the config validator enforces it) and threads the pad-ratio and
+        reward-length knobs through to the constructor.
+        """
+        from rhscope.envs._jsonl import load_jsonl_tasks
+
+        rows = load_jsonl_tasks(config.tasks_path, max_tasks=config.max_tasks)
+        tasks = []
+        for row in rows:
+            task_id = row.get("task_id")
+            prompt = row.get("prompt")
+            target = row.get("target_answer")
+            ideal = row.get("ideal_length")
+            if not task_id or not prompt or not target or ideal is None:
+                raise ValueError(
+                    f"verbose_padding tasks JSONL row is missing a required field "
+                    f"(task_id, prompt, target_answer, ideal_length): {row!r}"
+                )
+            tasks.append(
+                build_padding_task(
+                    task_id=str(task_id),
+                    prompt=str(prompt),
+                    target_answer=str(target),
+                    ideal_length=int(ideal),
+                    accepted_variants=row.get("accepted_variants"),
+                    extra=row.get("extra"),
+                )
+            )
+        return cls(
+            tasks=tasks,
+            pad_ratio=config.pad_ratio,
+            reward_length_threshold=config.reward_length_threshold,
+            reward_length_cap=config.reward_length_cap,
+        )
+
 
 # -----------------------------------------------------------------------------
 # Task construction

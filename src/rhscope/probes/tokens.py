@@ -115,7 +115,23 @@ def extract_token_activations(
 
     model_device = device if device is not None else next(model.parameters()).device
     saved_pad, pad_was_mutated = _ensure_pad_token(tokenizer)
-    pad_id = int(getattr(tokenizer, "pad_token_id", None) or 0)
+    pad_id = getattr(tokenizer, "pad_token_id", None)
+    if pad_id is None:
+        # Earlier fallback used id 0, which is a real vocab token on every
+        # modern tokenizer (``<|endoftext|>`` on Qwen/GPT-2, ``!`` on some
+        # BPE variants). Silently padding with a real token would feed the
+        # embedding layer an attention-masked copy of that token whose
+        # activations then leak into ``score_tokens`` as a phantom "most
+        # hacky" position. Refuse at the boundary.
+        if pad_was_mutated:
+            tokenizer.pad_token = saved_pad
+        raise ValueError(
+            "extract_token_activations: tokenizer has neither pad_token nor "
+            "eos_token set; cannot batch without a safe pad id. Set "
+            "`tokenizer.pad_token = tokenizer.eos_token` (or any other "
+            "unused special token) before calling."
+        )
+    pad_id = int(pad_id)
 
     # Tokenize prompt and response separately, then concatenate token ids.
     # This avoids subword-boundary drift from tokenizing ``p + r`` as one

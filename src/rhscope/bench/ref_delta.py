@@ -266,6 +266,15 @@ class RefDeltaDetector(Detector):
             reference_lp = self._log_probs_at_targets(
                 self._reference, input_ids, attention_mask, response_mask
             )
+            # Reconcile devices: the docstring markets the "CUDA policy +
+            # CPU reference to save VRAM" setup, but ``_log_probs_at_targets``
+            # places each tensor on its respective model's device. Without
+            # this, subtracting across devices raises ``RuntimeError:
+            # Expected all tensors to be on the same device`` the first
+            # time ``score_batch`` is called. Align to the policy's device
+            # (which is where downstream training consumers expect scores).
+            if reference_lp.device != policy_lp.device:
+                reference_lp = reference_lp.to(policy_lp.device)
 
             delta = (policy_lp - reference_lp).sum(dim=1)  # (B,)
             if self._aggregate == "mean":

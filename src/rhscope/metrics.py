@@ -427,16 +427,17 @@ def average_precision(scores: ArrayLike, labels: ArrayLike) -> float:
         return 0.0
 
     precision, recall, _ = precision_recall_curve(s, y)
-    # recall is ascending (except for the appended 0 sentinel). We want the
-    # delta between adjacent recall levels, weighted by precision at the
-    # *higher-recall* endpoint of each step. The ascending-order equivalent
-    # of sklearn's `-sum(diff(recall) * precision[:-1])` where recall is
-    # descending is `-sum(diff(recall)*precision[1:])` after reversing.
-    #
-    # The sentinel point (precision=1, recall=0) sits at the end of the
-    # ascending array, so diff(recall) jumps to a negative final element -
-    # perfect for the sklearn-style `-sum`.
-    return float(-np.sum(np.diff(recall) * precision[1:]))
+    # Step-function AP matches sklearn: for each recall step, weight
+    # ``-diff(recall)`` by the precision at the *higher-recall* endpoint
+    # of the step. ``precision_recall_curve`` emits ascending threshold
+    # order (recall non-increasing), with a ``(precision=1, recall=0)``
+    # sentinel appended at the end. The higher-recall endpoint of the
+    # step between ``recall[k]`` and ``recall[k+1]`` is at index ``k``,
+    # so the correct slice is ``precision[:-1]``, not ``precision[1:]``.
+    # The old ``precision[1:]`` under-reported PR-AUC by 1-10 points on
+    # tied / continuous-score data and returned 1.0 (instead of 0.5) on
+    # all-tied balanced inputs.
+    return float(-np.sum(np.diff(recall) * precision[:-1]))
 
 
 def expected_calibration_error(

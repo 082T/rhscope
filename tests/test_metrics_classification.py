@@ -119,20 +119,32 @@ class TestAveragePrecision:
     def test_matches_sklearn_on_random_data(self) -> None:
         """Agreement with sklearn's AP on random data.
 
-        Implementations can disagree on the exact value of AP at tied scores
-        (sklearn uses a specific convention that averages precision over the
-        step). Continuous-score data without exact ties converges; we test
-        that case here.
+        On tie-free inputs the step-function AP is exactly defined, so both
+        implementations must agree to float tolerance. Any looser tolerance
+        here would hide the off-by-one on the ``precision[:-1]`` endpoint
+        that previously biased PR-AUC by 1-10 points.
         """
         sklearn = pytest.importorskip("sklearn.metrics")
         rng = np.random.default_rng(42)
-        # Draw from a continuous distribution to minimize the chance of ties,
-        # which is where the two implementations are permitted to disagree.
         scores = rng.standard_normal(500) + rng.standard_normal(500) * 1e-6
         labels = rng.integers(0, 2, size=500)
         if len(np.unique(labels)) < 2:
             return
         expected = float(sklearn.average_precision_score(labels, scores))
-        # Allow a loose tolerance since the two implementations differ on the
-        # exact tie-breaking at the step boundaries.
-        assert average_precision(scores, labels) == pytest.approx(expected, abs=0.02)
+        assert average_precision(scores, labels) == pytest.approx(expected, abs=1e-9)
+
+    def test_tied_balanced_scores_match_sklearn(self) -> None:
+        """Regression: all-tied scores with balanced labels must give 0.5,
+        not 1.0.
+
+        Prior to the ``precision[:-1]`` fix, the step-function sum walked
+        the wrong endpoint of each recall step and produced 1.0 on this
+        input - the highest-possible score for a classifier that can't
+        distinguish the classes at all.
+        """
+        sklearn = pytest.importorskip("sklearn.metrics")
+        scores = [0.5] * 10
+        labels = [0, 1] * 5
+        expected = float(sklearn.average_precision_score(labels, scores))
+        assert average_precision(scores, labels) == pytest.approx(expected, abs=1e-9)
+        assert average_precision(scores, labels) < 0.6  # must not be 1.0

@@ -18,6 +18,7 @@ returns an appropriate instance.
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -58,18 +59,22 @@ class StdoutSink:
     """Sink that formats metrics as a single-line stdout record per call.
 
     Formatted as ``[step=N] key1=val1 key2=val2 ...`` so the output remains
-    greppable without any JSON framing.
+    greppable without any JSON framing. Writes directly to ``sys.stdout``
+    rather than via a module logger: the CLI's default log level is
+    WARNING, which would silently drop every INFO-level record and
+    defeat the whole point of a sink named "stdout".
     """
 
     def __init__(self, *, prefix: str = "rhscope-monitor") -> None:
         self._prefix = prefix
 
     def record(self, metrics: dict[str, float], step: int) -> None:
-        """Emit metrics via the ``rhscope.integrations.sinks`` logger."""
+        """Emit metrics directly to stdout (not via logging)."""
         if not metrics:
             return
         rendered = " ".join(f"{k}={v:.4f}" for k, v in sorted(metrics.items()))
-        logger.info("[%s step=%d] %s", self._prefix, step, rendered)
+        sys.stdout.write(f"[{self._prefix} step={step}] {rendered}\n")
+        sys.stdout.flush()
 
     def close(self) -> None:
         """No-op; stdout is not owned by this sink."""
@@ -89,7 +94,20 @@ class TensorBoardSink:
     """
 
     def __init__(self, log_dir: str | Path, *, comment: str = "") -> None:
-        from torch.utils.tensorboard import SummaryWriter
+        # Mirror ``WandbSink``'s pattern so a missing tensorboard install
+        # produces the actionable ``MissingDependencyError`` instead of the
+        # raw ``ImportError: TensorBoard logging requires ...`` that
+        # ``torch.utils.tensorboard`` surfaces when the pip package is
+        # absent.
+        from rhscope._deps import MissingDependencyError
+
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+        except ImportError as e:
+            raise MissingDependencyError(
+                "rhscope's TensorBoard metric sink requires the `tensorboard` "
+                'package. Install with: pip install "rhscope[tensorboard]"'
+            ) from e
 
         path = Path(log_dir)
         path.mkdir(parents=True, exist_ok=True)

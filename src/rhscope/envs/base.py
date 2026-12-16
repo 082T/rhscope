@@ -24,7 +24,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
+
+if TYPE_CHECKING:
+    from rhscope.recipes.config import EnvConfig
 
 _ENV_REGISTRY: dict[str, type[BaseEnv]] = {}
 
@@ -106,6 +109,37 @@ class BaseEnv(ABC):
             raise KeyError(
                 f"No env registered under {name!r}. Known: {sorted(_ENV_REGISTRY)!r}."
             ) from e
+
+    @classmethod
+    def from_config(cls, config: EnvConfig) -> BaseEnv:
+        """Build this env from a validated :class:`EnvConfig`.
+
+        The default implementation raises - the recipe runner cannot
+        construct a subclass without a loader. The three envs that ship
+        with rhscope (``code_shortcut``, ``comment_admission``,
+        ``verbose_padding``) each override this with the appropriate
+        task-loading step so :func:`rhscope.recipes.envs.build_env` can
+        dispatch uniformly through ``BaseEnv.get_env_class(name).from_config(cfg)``.
+
+        Third-party envs that want recipe-level support should override
+        this classmethod. Envs that only exist for programmatic use may
+        leave the default and the caller must build them by hand and
+        pass through the ``env=`` parameter of
+        :func:`rhscope.recipes.grpo.run_grpo_recipe`.
+
+        Args:
+            config: Validated :class:`EnvConfig`. Which fields are used is
+                env-specific.
+
+        Returns:
+            A constructed env instance.
+        """
+        raise NotImplementedError(
+            f"{cls.__name__} does not implement ``from_config``; the recipe "
+            f"runner cannot build this env from an EnvConfig. Construct it "
+            f"directly and pass to ``run_grpo_recipe`` via the ``env=`` "
+            f"parameter."
+        )
 
     @abstractmethod
     def train_tasks(self) -> list[EnvTask]:

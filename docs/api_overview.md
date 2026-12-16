@@ -469,7 +469,7 @@ monitor_reward = make_monitor_reward_fn(
 
 trainer = GRPOTrainer(
     model=policy_model,
-    reward_funcs=[env_reward, monitor_reward],   # directly callable; .fn still works
+    reward_funcs=[env_reward, monitor_reward],   # MonitorRewardFn is directly callable
     callbacks=[MonitorStatsCallback(monitor_reward)],
     ...
 )

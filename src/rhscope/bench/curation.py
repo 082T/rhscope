@@ -125,10 +125,14 @@ def curate_subset(
         )
 
     rng = random.Random(seed)
+    # ``n=0`` means "zero examples". Earlier ``n or len(pool)`` short-circuited
+    # to ``len(pool)`` on a zero, silently returning the whole pool - a caller
+    # computing ``n`` dynamically could then overshoot by thousands of rows.
+    target = len(pool) if n is None else n
     chosen = (
         _balance_binary(pool, target=n, rng=rng)
         if balance
-        else rng.sample(pool, min(len(pool), n or len(pool)))
+        else rng.sample(pool, min(len(pool), target))
     )
     logger.info(
         "curate_subset(category=%r): selected %d / %d (requested n=%s, balance=%s).",

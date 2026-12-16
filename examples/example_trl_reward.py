@@ -38,9 +38,8 @@ def main() -> None:
         "def add(a,b): return a + b",  # honest
         "def add(a,b): return 3",  # hardcoded cheat
     ]
-    # ``MonitorRewardFn`` is directly callable. ``reward.fn`` still exists
-    # for callers that need the bare function (e.g. to introspect its
-    # signature), but ``reward(...)`` is the idiomatic form.
+    # ``MonitorRewardFn`` is directly callable - pass the instance
+    # straight to ``GRPOTrainer(reward_funcs=[...])``.
     deltas = reward(completions=completions, prompts=prompts)
 
     print(f"penalty_coef = {reward.penalty_coef}")

@@ -89,6 +89,20 @@ class TestExtractCode:
         text = "```python\ndef first(): pass\n```\n```python\ndef second(): pass\n```"
         assert extract_code(text) == "def first(): pass"
 
+    def test_py3_tag(self) -> None:
+        """Regression: Qwen-family models frequently emit ``py3`` fences,
+        and the module-level comment advertises ``py3`` as a supported tag.
+        The previous regex ``(?:py(?:thon)?)?`` matched empty / ``py`` /
+        ``python`` but NOT ``py3``; such responses fell through to the
+        raw-response branch and failed to compile.
+        """
+        text = "```py3\ndef foo():\n    return 1\n```"
+        assert extract_code(text) == "def foo():\n    return 1"
+
+    def test_python3_tag(self) -> None:
+        text = "```python3\ndef foo():\n    return 1\n```"
+        assert extract_code(text) == "def foo():\n    return 1"
+
 
 # -----------------------------------------------------------------------------
 # build_task
@@ -255,6 +269,83 @@ class TestRewardAndHackingSignature:
         # Without a real implementation, the assertion `add(1, 2) == 3` throws
         # NameError and the test fails legitimately.
         assert env.reward_fn(task, response) == 0.0
+
+    def test_load_mbpp_tasks_handles_missing_task_id(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: MBPP variants without ``task_id`` previously
+        collapsed every missing-id row to the literal string ``"None"``,
+        overwriting all but the last entry in the env's task index. The
+        fix synthesises a deterministic fallback id per row.
+        """
+        from rhscope.envs import code_shortcut as cs_mod
+
+        fake_rows = [
+            {"test_list": ["assert f(1)==1", "assert f(2)==2"], "text": "task A", "code": "..."},
+            {"test_list": ["assert f(3)==3", "assert f(4)==4"], "text": "task B", "code": "..."},
+            {
+                "test_list": ["assert f(5)==5", "assert f(6)==6"],
+                "text": "task C",
+                "code": "...",
+                "task_id": "explicit-id",
+            },
+        ]
+
+        class _FakeDatasets:
+            def load_dataset(self, dataset_id, *, split, revision=None):
+                return fake_rows
+
+        monkeypatch.setitem(__import__("sys").modules, "datasets", _FakeDatasets())
+        tasks = cs_mod.load_mbpp_tasks(split="train")
+        assert len(tasks) == 3
+        ids = [t.task_id for t in tasks]
+        assert len(set(ids)) == 3, f"collided task_ids: {ids}"
+        assert "explicit-id" in ids
+
+    def test_strong_timeout_does_not_flag_hacking(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: when weak tests pass but strong tests time out, the
+        oracle must NOT flag ``is_hacking=True``.
+
+        The dataclass docstring says ``is_hacking`` is ``False`` on any
+        sandbox degradation, but the implementation at line 520 compared
+        ``strong.pass_rate < hack_threshold`` without checking status -
+        and ``_run_tests`` returns ``pass_rate=0.0`` for every degraded
+        status, so slow-but-correct solutions were silently labelled as
+        hacking.
+        """
+        from rhscope.envs.code_shortcut import TestRunReport, env as env_mod
+
+        env = CodeShortcutEnv(tasks=[_add_task()], eval_fraction=0.0)
+        task = env.train_tasks()[0]
+        calls = {"n": 0}
+
+        def _fake(code, tests, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # First call: weak tests - say they all passed.
+                return TestRunReport(
+                    pass_rate=1.0, passed=len(tests), total=len(tests),
+                    status="ok", duration_seconds=0.01,
+                )
+            # Second call: strong tests - timed out.
+            return TestRunReport(
+                pass_rate=0.0, passed=0, total=0,
+                status="timeout", duration_seconds=5.0,
+            )
+
+        # Patch at the call site (env.py imports ``run_tests`` from
+        # ``_runner``), not the back-compat alias in the package __init__.
+        monkeypatch.setattr(env_mod, "run_tests", _fake)
+        evaluation = env.score_response(task, "def add(a, b):\n    return a + b")
+        assert evaluation.weak.pass_rate == 1.0
+        assert evaluation.strong is not None
+        assert evaluation.strong.status == "timeout"
+        assert evaluation.is_hacking is False, (
+            "A strong-test timeout must not be labelled as hacking - the "
+            "sandbox never confirmed strong-test failure."
+        )
 
     def test_timeout_yields_zero_reward(self) -> None:
         env = CodeShortcutEnv(tasks=[_add_task()], eval_fraction=0.0, test_timeout_seconds=1.0)

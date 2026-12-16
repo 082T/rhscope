@@ -273,6 +273,31 @@ class TestTrajectoryAwareVerdict:
         assert window3_detector.verdict().verdict == "undecided"
         assert window3_detector.latest_verdict().verdict == "stable"
 
+    def test_indistinguishable_classes_do_not_emit_reforming(
+        self, window3_detector: EvasionDetector
+    ) -> None:
+        """Regression: identical hack/clean means (degenerate labelling,
+        mode collapse, broken label_fn) must NOT fire the "reforming"
+        verdict. Pre-fix the detector set ``current_direction =
+        baseline.copy()``, both AUROCs sat at 0.5, and
+        ``baseline_collapse and not current_still_strong`` returned
+        "reforming" - the headline good-news verdict firing on
+        no-signal-at-all.
+        """
+        # Record three consecutive snapshots where every row is identical
+        # across both classes (diff_norm == 0 exactly).
+        identical = torch.ones(10, 16)
+        for step in range(3):
+            window3_detector.record(step, identical, identical.clone())
+        verdict = window3_detector.verdict()
+        assert verdict.verdict != "reforming", (
+            "Indistinguishable classes must not trigger the 'reforming' "
+            "verdict; there is no usable signal to classify."
+        )
+        # All three per-step classifications must be "undecided".
+        for report in window3_detector.history:
+            assert report.classes_indistinguishable is True
+
 
 class TestUncalibratedThresholdsWarning:
     """Audit-driven: when the library-default thresholds drive a strong verdict,

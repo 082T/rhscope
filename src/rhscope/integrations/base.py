@@ -21,6 +21,7 @@ import time
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -81,6 +82,22 @@ class MonitorStats:
 
     def __post_init__(self) -> None:
         self.history = deque(maxlen=self.history_cap)
+
+    def __getstate__(self) -> dict[str, Any]:
+        # ``threading.Lock`` is not picklable on CPython 3.11 / 3.12 / 3.13,
+        # which would break ``MonitorRewardFn``'s advertised picklability
+        # under the ``spawn`` start method (used by TRL dataloader workers
+        # on Windows and some ``accelerate`` configs). Drop the lock from
+        # the pickled state and recreate a fresh one on unpickle - a
+        # subprocess that reads the restored stats has no lock contention
+        # with the parent anyway.
+        state = self.__dict__.copy()
+        state["lock"] = None
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self.lock = threading.Lock()
 
     def record(self, metrics: MetricBuffer) -> None:
         """Append ``metrics`` to the buffer and advance ``call_count``.

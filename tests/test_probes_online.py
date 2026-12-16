@@ -82,6 +82,17 @@ class TestPartialFit:
         with pytest.raises(ValueError, match="hidden dim"):
             probe.partial_fit(np.zeros((2, 3)), None)
 
+    def test_rejects_1d_input_with_valueerror(self) -> None:
+        """Regression: 1-D activations (shape ``(hidden_dim,)``) must
+        raise a user-friendly ``ValueError``, matching the DoM / logistic /
+        MLP probes - not an opaque ``IndexError`` from ``arr.shape[1]``.
+        """
+        probe = OnlineProbe.empty(base_model="f", hidden_dim=4)
+        with pytest.raises(ValueError, match="2-D"):
+            probe.partial_fit(np.ones(4), None)
+        with pytest.raises(ValueError, match="2-D"):
+            probe.partial_fit(None, torch.zeros(4))
+
     def test_nan_input_rejected(self) -> None:
         """A NaN row poisons the running mean permanently; reject at
         the ingest boundary so the caller sees the bad batch, not a

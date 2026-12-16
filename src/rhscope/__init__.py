@@ -42,7 +42,8 @@ from rhscope.bench.detectors import (
 )
 from rhscope.bench.ref_delta import RefDeltaDetector
 from rhscope.metadata import ProbeMetadata
-from rhscope.monitor import HackMonitor
+from rhscope.loaders import load_model_for_probing
+from rhscope.monitor import HackMonitor, ProbeHackMonitor
 from rhscope.probes import (
     DoMProbe,
     LogisticProbe,
@@ -74,7 +75,6 @@ from rhscope.training import (
     TrainProbeResult,
     candidate_layers,
     load_hack_examples,
-    load_model_for_probing,
     train_probe,
 )
 
@@ -99,6 +99,7 @@ __all__ = [
     "Probe",
     "ProbeCallback",
     "ProbeDetector",
+    "ProbeHackMonitor",
     "ProbeMetadata",
     "ProbePipeline",
     "RandomDetector",

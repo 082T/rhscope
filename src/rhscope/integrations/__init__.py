@@ -24,6 +24,7 @@ from rhscope.integrations.base import (
     MonitorStats,
 )
 from rhscope.integrations.sinks import (
+    NullSink,
     Sink,
     StdoutSink,
     TensorBoardSink,
@@ -49,6 +50,7 @@ __all__ = [
     "MonitorRewardResult",
     "MonitorStats",
     "MonitorStatsCallback",
+    "NullSink",
     "Sink",
     "StdoutSink",
     "TensorBoardSink",

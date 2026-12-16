@@ -207,6 +207,54 @@ class TestDispatch:
             cb.on_step_end(object(), state, SimpleNamespace())  # no model kwarg
         snap.assert_not_called()
 
+    def test_rejects_tokenizer_with_no_pad_no_eos(self, detector) -> None:
+        """Regression: tokenizer without pad/eos was accepted at __init__
+        and only crashed at the first snapshot (when generate() rejected
+        pad_token_id=None). Fail fast at construction instead.
+        """
+        bad_tok = MagicMock(name="tokenizer")
+        bad_tok.pad_token_id = None
+        bad_tok.eos_token_id = None
+        with pytest.raises(ValueError, match="pad_token_id.*eos_token_id"):
+            EvasionCallback(
+                detector=detector,
+                tokenizer=bad_tok,
+                prompts=["p"],
+                label_fn=lambda p, c: False,
+                snapshot_steps=[5],
+            )
+
+    def test_failed_snapshot_allows_retry(
+        self, detector, tokenizer_stub, model_stub
+    ) -> None:
+        """Regression: ``_seen_steps.add`` previously ran BEFORE
+        ``_snapshot``, so any transient failure (CUDA OOM, label_fn
+        exception, I/O hiccup) left the step permanently marked and the
+        snapshot was silently dropped forever. The fix moves the add
+        after a successful snapshot so a trainer-level retry can succeed.
+        """
+        cb = EvasionCallback(
+            detector=detector,
+            tokenizer=tokenizer_stub,
+            prompts=["p"],
+            label_fn=lambda p, c: False,
+            snapshot_steps=[5],
+        )
+        args, kwargs = _trainer_kwargs(model_stub, step=5)
+        # First call: _snapshot raises - step must NOT be marked seen.
+        with patch.object(cb, "_snapshot", side_effect=RuntimeError("transient")):
+            with pytest.raises(RuntimeError, match="transient"):
+                cb.on_step_end(*args, **kwargs)
+        assert 5 not in cb._seen_steps, (
+            "A failed snapshot must not mark the step as seen, otherwise "
+            "the retry at the same step is silently skipped."
+        )
+        # Second call: snapshot succeeds - step marked.
+        with patch.object(cb, "_snapshot") as snap:
+            cb.on_step_end(*args, **kwargs)
+            snap.assert_called_once_with(model_stub, 5)
+        assert 5 in cb._seen_steps
+
 
 # -----------------------------------------------------------------------------
 # Snapshot pipeline

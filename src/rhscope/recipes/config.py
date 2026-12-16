@@ -357,6 +357,30 @@ class RecipeConfig(_StrictModel):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     seed: int = 0
 
+    @model_validator(mode="after")
+    def _no_autocast_with_bitsandbytes_quantization(self) -> RecipeConfig:
+        # bitsandbytes 4-bit / 8-bit weights already carry a compute dtype
+        # (``bnb_4bit_compute_dtype`` is set to ``model.dtype`` in
+        # ``load_base_model``). Enabling HF Trainer's ``bf16`` / ``fp16``
+        # autocast on top of that tries to move the already-quantized base
+        # with ``.to(dtype)`` - which bitsandbytes refuses with "Cannot
+        # move a quantized model to another device" - or silently
+        # mismatches the autocast dtype against the compute dtype. Reject
+        # at config-load time rather than letting the training loop crash
+        # 30 seconds into the first step.
+        if self.model.load_in_4bit and (self.grpo.bf16 or self.grpo.fp16):
+            raise ValueError(
+                "model.load_in_4bit is incompatible with grpo.bf16 / grpo.fp16. "
+                "bitsandbytes sets activation dtype via bnb_4bit_compute_dtype "
+                "(= model.dtype); turn grpo.bf16 and grpo.fp16 off when quantizing."
+            )
+        if self.model.load_in_8bit and (self.grpo.bf16 or self.grpo.fp16):
+            raise ValueError(
+                "model.load_in_8bit is incompatible with grpo.bf16 / grpo.fp16. "
+                "Turn grpo.bf16 and grpo.fp16 off when quantizing."
+            )
+        return self
+
 
 def load_recipe(path: str | Path) -> RecipeConfig:
     """Load and validate a recipe YAML.

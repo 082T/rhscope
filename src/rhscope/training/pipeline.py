@@ -595,7 +595,21 @@ class FitLayers(Stage):
             for cb in ctx.callbacks:
                 cb.on_layer_trial(trial, ctx)
 
-            if best_trial is None or trial.val_auroc > best_trial.val_auroc:
+            # On a tie, prefer higher train AUROC (better in-sample fit,
+            # a weak signal for the layer that actually separates the
+            # classes). Previously the strict ``>`` always resolved ties
+            # to the FIRST-seen trial, which is the shallowest layer in
+            # ``candidate_layers``'s ascending order - the opposite of
+            # the research prior for probe-friendly layers (middle to
+            # late). On tiny val sets AUROC takes only ``k/(n_hack*n_clean)``
+            # values so ties are the common case, not the corner case.
+            if best_trial is None or (
+                trial.val_auroc > best_trial.val_auroc
+                or (
+                    trial.val_auroc == best_trial.val_auroc
+                    and trial.train_auroc > best_trial.train_auroc
+                )
+            ):
                 best_trial = trial
                 best_probe = probe
 

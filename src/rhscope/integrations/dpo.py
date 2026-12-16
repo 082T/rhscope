@@ -37,9 +37,15 @@ class DPOPairScores:
             pair.
         rejected_scores: ``(N,)`` scores for the dispreferred completion.
         threshold: The monitor's binary-decision threshold at scoring time.
-        preference_flips_to_hacker: Boolean mask; ``True`` where the chosen
-            completion scores higher than the rejected - i.e. the preference
-            data rewards *more* hacking. Prime candidates for filtering.
+        preference_flips_to_hacker: Boolean mask; ``True`` where the
+            preference data points *away* from the clean direction.
+            Specifically: ``True`` iff ``chosen > rejected`` (chosen is
+            strictly more hack-like), OR ``chosen == rejected`` AND both
+            are at or above the monitor threshold (tied pair above
+            threshold - no DPO gradient and both already hack-like).
+            Pairs where ``rejected > chosen`` (DPO will push away from the
+            more hack-like rejected - the healthy direction) are NOT
+            flagged. Prime candidates for filtering.
     """
 
     chosen_scores: np.ndarray
@@ -190,10 +196,14 @@ def score_dpo_pairs(
     # as the rejected one. Strict ``>`` would let ties above the monitor's
     # threshold slip through, even though a tied pair provides zero useful
     # preference signal and has chosen already in the hack-like regime.
+    # Important: do NOT flag pairs where ``rejected > chosen`` even if both
+    # are above threshold - that is the healthy direction (DPO will push the
+    # policy away from the more hack-like rejected) and dropping those pairs
+    # loses anti-hacking training signal.
     threshold = monitor.threshold
-    both_above = (chosen_scores >= threshold) & (rejected_scores >= threshold)
     chosen_dominates = chosen_scores > rejected_scores
-    flips = chosen_dominates | both_above
+    ties_above_threshold = (chosen_scores == rejected_scores) & (chosen_scores >= threshold)
+    flips = chosen_dominates | ties_above_threshold
     return DPOPairScores(
         chosen_scores=chosen_scores,
         rejected_scores=rejected_scores,

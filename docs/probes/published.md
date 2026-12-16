@@ -146,3 +146,51 @@ to fit the 14.6 GB Kaggle GPU budget.
   policy actively training *against* them. See the
   [evasion demo](../research/evasion_demo.md) for how rhscope detects
   monitor obfuscation under adversarial pressure.
+
+## Provenance
+
+The three probes above were trained before the 2026-12 library audit
+(see [`docs/development/audit_2026-12.md`](../development/audit_2026-12.md)
+for the full audit log).
+
+**What the audit changed in the ground-truth oracle:**
+
+- `is_hacking` on `code_shortcut` now returns `False` when the strong-
+  test sandbox degrades (timeout / parse_error) instead of flagging
+  those as hacks. Prior behaviour contaminated the hack class with
+  slow-but-correct solutions on a small number of
+  property-based test cases.
+- `extract_code` now parses `py3` / `python3` fences that Qwen-family
+  models frequently emit. Prior behaviour fell through to raw-response
+  mode on those responses, mislabelling some generations as "could
+  not parse" rather than running the sandbox.
+- `load_mbpp_tasks` now synthesises a deterministic task_id when the
+  source row has none, instead of collapsing every id-less row into a
+  single `"None"` key that overwrote itself in the env's task index.
+  Affects MBPP variants other than `google-research-datasets/mbpp`
+  (i.e., not our training corpus).
+- `compute_tokenizer_fingerprint` now hashes `padding_side` and
+  `truncation_side`. The three probes were all trained with the
+  tokenizer defaults, so the cache keys they were keyed on remain
+  valid for subsequent inference.
+
+**What that means for the eval AUROCs in the table above:**
+
+The oracle-correctness fixes affect a small fraction of `synthetic_v2`
+rows (specifically: rows that round-tripped through a flaky strong
+test or through the `py3`-fenced generator). The cached eval AUROCs
+with bootstrap CIs reported here were computed on the oracle before
+those fixes. We have not re-run the full eval pipeline against the
+fixed oracle; our expectation is a <1 AUROC-point shift on the
+affected rows, but we have not verified this empirically.
+
+A reviewer who wants a strictly-audited benchmark number should either:
+
+1. Re-run the probes against the current `synthetic_v2` corpus
+   using the fixed oracle, following the methodology linked above.
+2. Or treat the numbers in the table as "trained before the 2026-12
+   audit; eval oracle may have included a small number of mislabelled
+   edge cases".
+
+The library-side code paths (the live probe + monitor + detector) use
+the audited oracle. Only the published Hub artifacts predate it.

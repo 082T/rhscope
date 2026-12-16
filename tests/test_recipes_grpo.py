@@ -24,6 +24,7 @@ from rhscope.recipes.config import (
     RecipeConfig,
 )
 from rhscope.recipes.grpo import (
+    _apply_lora,
     _build_grpo_config,
     _make_reward_func,
     _steps_per_generation_for,
@@ -159,6 +160,46 @@ class TestStepsPerGenerationFor:
         assert spg == 4
 
 
+class TestWorldSizeFromEnv:
+    """TRL's ``generation_batch_size = per_device * steps_per_generation *
+    world_size`` must be a multiple of ``num_generations``. The runner
+    computes ``steps_per_generation`` at config-build time; if it ignores
+    ``world_size`` (torchrun/accelerate set ``WORLD_SIZE`` in env),
+    multi-GPU runs will land at a ``steps_per_generation`` that TRL
+    rejects at runtime.
+    """
+
+    def test_defaults_to_1_when_env_unset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.grpo import _world_size_from_env
+
+        monkeypatch.delenv("WORLD_SIZE", raising=False)
+        assert _world_size_from_env() == 1
+
+    def test_reads_world_size_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rhscope.recipes.grpo import _world_size_from_env
+
+        monkeypatch.setenv("WORLD_SIZE", "4")
+        assert _world_size_from_env() == 4
+
+    def test_malformed_env_defaults_to_1(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.grpo import _world_size_from_env
+
+        monkeypatch.setenv("WORLD_SIZE", "not-a-number")
+        assert _world_size_from_env() == 1
+
+    def test_zero_or_negative_env_floors_to_1(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.grpo import _world_size_from_env
+
+        monkeypatch.setenv("WORLD_SIZE", "0")
+        assert _world_size_from_env() == 1
+
+
 class TestChunkedLogprobWorkaround:
     """Guard the pre-Ampere TRL workaround.
 
@@ -190,6 +231,9 @@ class TestChunkedLogprobWorkaround:
         fake_ckr._MM_OUT_DTYPE = True
         fake_trl_kernels = types.ModuleType("trl.kernels")
         fake_trl_kernels.chunked_logprob = fake_ckr
+        fake_trl = types.ModuleType("trl")
+        fake_trl.kernels = fake_trl_kernels
+        monkeypatch.setitem(sys.modules, "trl", fake_trl)
         monkeypatch.setitem(sys.modules, "trl.kernels", fake_trl_kernels)
         monkeypatch.setitem(sys.modules, "trl.kernels.chunked_logprob", fake_ckr)
 
@@ -214,11 +258,173 @@ class TestChunkedLogprobWorkaround:
         fake_ckr._MM_OUT_DTYPE = False
         fake_trl_kernels = types.ModuleType("trl.kernels")
         fake_trl_kernels.chunked_logprob = fake_ckr
+        fake_trl = types.ModuleType("trl")
+        fake_trl.kernels = fake_trl_kernels
+        monkeypatch.setitem(sys.modules, "trl", fake_trl)
         monkeypatch.setitem(sys.modules, "trl.kernels", fake_trl_kernels)
         monkeypatch.setitem(sys.modules, "trl.kernels.chunked_logprob", fake_ckr)
         monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
         monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *_a, **_k: (7, 5))
         assert workaround_trl_chunked_logprob_pre_ampere() is False
+
+
+class _FakePeftRecorder:
+    """Records calls from a fake ``peft`` module so tests can assert
+    which PEFT entry points the runner used."""
+
+    def __init__(self) -> None:
+        self.prepare_called_with: list[Any] = []
+        self.get_peft_model_called_with: list[tuple[Any, Any]] = []
+        self.lora_config_kwargs: list[dict[str, Any]] = []
+
+
+def _install_fake_peft(
+    monkeypatch: pytest.MonkeyPatch, recorder: _FakePeftRecorder
+) -> None:
+    import sys
+    import types
+
+    class _FakeLoraConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            recorder.lora_config_kwargs.append(kwargs)
+
+    class _FakeTaskType:
+        CAUSAL_LM = "CAUSAL_LM"
+
+    def _fake_get_peft_model(model: Any, lora_config: Any) -> Any:
+        recorder.get_peft_model_called_with.append((model, lora_config))
+        return model
+
+    def _fake_prepare(model: Any, **_: Any) -> Any:
+        recorder.prepare_called_with.append(model)
+        return model
+
+    class _FakePeftModel:
+        """Stand-in for ``peft.PeftModel`` for isinstance checks."""
+
+    fake_peft = types.ModuleType("peft")
+    fake_peft.LoraConfig = _FakeLoraConfig
+    fake_peft.TaskType = _FakeTaskType
+    fake_peft.PeftModel = _FakePeftModel
+    fake_peft.get_peft_model = _fake_get_peft_model
+    fake_peft.prepare_model_for_kbit_training = _fake_prepare
+    monkeypatch.setitem(sys.modules, "peft", fake_peft)
+
+
+class _FakeQuantizedModel:
+    """Stand-in for an HF model loaded with bitsandbytes 4-bit / 8-bit."""
+
+    def __init__(self, *, is_4bit: bool = False, is_8bit: bool = False) -> None:
+        self.is_loaded_in_4bit = is_4bit
+        self.is_loaded_in_8bit = is_8bit
+
+
+class TestApplyLoraQLoRAPrep:
+    """QLoRA requires ``peft.prepare_model_for_kbit_training`` between the
+    bitsandbytes-quantized ``from_pretrained`` and ``get_peft_model``.
+
+    Skipping it leaves ``use_cache=True``, the LM-head / embeddings in fp16,
+    layernorms un-upcast, and no gradient-checkpointing hook - a recipe for
+    NaN loss and leaking memory through the forward pass.
+    """
+
+    def test_prepare_called_for_4bit_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.config import LoRAConfig
+
+        recorder = _FakePeftRecorder()
+        _install_fake_peft(monkeypatch, recorder)
+        model = _FakeQuantizedModel(is_4bit=True)
+
+        _apply_lora(model, LoRAConfig(enabled=True))
+
+        assert len(recorder.prepare_called_with) == 1
+        assert recorder.prepare_called_with[0] is model
+        assert len(recorder.get_peft_model_called_with) == 1
+
+    def test_prepare_called_for_8bit_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.config import LoRAConfig
+
+        recorder = _FakePeftRecorder()
+        _install_fake_peft(monkeypatch, recorder)
+        model = _FakeQuantizedModel(is_8bit=True)
+
+        _apply_lora(model, LoRAConfig(enabled=True))
+
+        assert len(recorder.prepare_called_with) == 1
+
+    def test_prepare_not_called_for_fullprecision_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.config import LoRAConfig
+
+        recorder = _FakePeftRecorder()
+        _install_fake_peft(monkeypatch, recorder)
+        model = _FakeQuantizedModel()  # neither 4bit nor 8bit
+
+        _apply_lora(model, LoRAConfig(enabled=True))
+
+        assert recorder.prepare_called_with == []
+        assert len(recorder.get_peft_model_called_with) == 1
+
+    def test_disabled_lora_short_circuits(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rhscope.recipes.config import LoRAConfig
+
+        recorder = _FakePeftRecorder()
+        _install_fake_peft(monkeypatch, recorder)
+        model = _FakeQuantizedModel(is_4bit=True)
+
+        returned = _apply_lora(model, LoRAConfig(enabled=False))
+
+        assert returned is model
+        assert recorder.prepare_called_with == []
+        assert recorder.get_peft_model_called_with == []
+
+    def test_rejects_already_peft_wrapped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: calling ``_apply_lora`` on an already-``PeftModel``
+        (typical "merged SFT adapter, continue training with GRPO LoRA"
+        caller workflow) previously silently nested two LoRA layers.
+        Must raise a clear error instead.
+        """
+        import sys
+
+        from rhscope.recipes.config import LoRAConfig
+
+        recorder = _FakePeftRecorder()
+        _install_fake_peft(monkeypatch, recorder)
+        peft_mod = sys.modules["peft"]
+
+        class _AlreadyWrapped(peft_mod.PeftModel):
+            pass
+
+        model = _AlreadyWrapped()
+        with pytest.raises(ValueError, match="already PEFT-wrapped"):
+            _apply_lora(model, LoRAConfig(enabled=True))
+
+    def test_rejects_model_with_peft_config_attr(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Even if the user passes a non-PeftModel that duck-types as
+        PEFT-wrapped (``peft_config`` attribute set), the double-wrap
+        check must fire.
+        """
+        from rhscope.recipes.config import LoRAConfig
+
+        recorder = _FakePeftRecorder()
+        _install_fake_peft(monkeypatch, recorder)
+
+        class _DuckWrapped:
+            peft_config = {"lora": object()}
+
+        with pytest.raises(ValueError, match="already PEFT-wrapped"):
+            _apply_lora(_DuckWrapped(), LoRAConfig(enabled=True))
 
 
 class TestBuildEnvRejections:

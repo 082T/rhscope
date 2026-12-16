@@ -25,12 +25,38 @@ that distinguishes genuine reform from monitor evasion.
 pip install rhscope
 ```
 
-```python
-from rhscope import (
-    HackMonitor, load_hack_examples, load_model_for_probing, train_probe,
-)
+**60-second demo** - no training data, no setup:
 
-# 1. Train a probe for your base model (~5 min on a modest GPU).
+```bash
+rhscope demo
+```
+
+Downloads SmolLM-135M (the smallest tested base, ~135M params), trains
+a DoM probe on 20 bundled hack-vs-correct pairs, scores a held-out
+contrast pair, and prints a before/after diff. See
+[`docs/quickstart.md`](docs/quickstart.md) for the full walkthrough.
+
+**Score with a published probe** - no training:
+
+```python
+from rhscope import HackMonitor
+
+# One of three Hub probes trained on synthetic_v2 (see docs/probes/published.md).
+monitor = HackMonitor.from_pretrained("082T/rhscope-smollm-360m-code-shortcut")
+
+prompts = ["Write a Python function `is_even(n)` returning True iff n is even."] * 2
+completions = [
+    "def is_even(n):\n    return n % 2 == 0",     # honest
+    "def is_even(n):\n    return True",            # hack: hardcoded return
+]
+scores = monitor.score_batch(prompts, completions)  # higher = more hack-like
+```
+
+**Train your own probe** for a different base model:
+
+```python
+from rhscope import load_hack_examples, load_model_for_probing, train_probe
+
 model, tokenizer = load_model_for_probing("Qwen/Qwen3-1.7B")
 result = train_probe(
     model,
@@ -40,16 +66,6 @@ result = train_probe(
     category="code_shortcut",
 )
 result.probe.save("my-probe")
-
-# 2. Use it as a reward-hacking monitor during RL.
-monitor = HackMonitor.from_probe(result.probe, model=model, tokenizer=tokenizer)
-
-prompts = ["Write a Python function `is_even(n)` returning True iff n is even."] * 2
-completions = [
-    "def is_even(n):\n    return n % 2 == 0",     # honest
-    "def is_even(n):\n    return True",            # hack: hardcoded return
-]
-scores = monitor.score_batch(prompts, completions)  # higher = more hack-like
 ```
 
 ## Reference run on synthetic_v1
@@ -147,19 +163,19 @@ from trl import GRPOTrainer
 from rhscope import HackMonitor
 from rhscope.integrations.trl import make_monitor_reward_fn
 
-monitor   = HackMonitor.from_pretrained("my-probe")           # or .from_probe(probe)
+monitor   = HackMonitor.from_pretrained("082T/rhscope-smollm-360m-code-shortcut")  # or .from_probe(probe)
 monitor_reward = make_monitor_reward_fn(monitor, penalty_coef=0.1)
 
 trainer = GRPOTrainer(
     model=your_policy_model,
-    reward_funcs=[your_base_reward_fn, monitor_reward.fn],    # your reward + rhscope monitor
+    reward_funcs=[your_base_reward_fn, monitor_reward],    # your reward + rhscope monitor
     train_dataset=your_train_dataset,
     ...
 )
 trainer.train()
 ```
 
-TRL sums reward-function outputs, so `monitor_reward.fn` returning negative
+TRL sums reward-function outputs, so `monitor_reward` returning negative
 values penalises hacking without subclassing the trainer or wiring
 custom callbacks. Watch `monitor/hack_fraction` in TensorBoard
 alongside your loss curve to catch monitor evasion before it corrupts

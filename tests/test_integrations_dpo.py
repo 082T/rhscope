@@ -92,13 +92,11 @@ class TestScoreDPOPairs:
         assert result.preference_flips_to_hacker.tolist() == [False]
 
     def test_both_above_threshold_flagged_even_on_tie(self) -> None:
-        """Regression: a pair where both chosen and rejected are above the
-        monitor threshold should flag as a bad pair, not quietly pass just
-        because chosen is not *strictly* greater than rejected."""
+        """Regression: a pair where chosen and rejected tie above the monitor
+        threshold should flag as a bad pair - a tied pair gives DPO zero
+        gradient, and both completions are already in the hack-like regime."""
         # Both responses contain the "Hhack" marker our fake monitor keys on,
-        # so both score equally above threshold. With the old strict `>` the
-        # pair would slip through; under the fixed `(chosen >= th) & (rej >= th)`
-        # OR `chosen > rej` logic it must be flagged.
+        # so both score equally above threshold.
         result = score_dpo_pairs(
             _monitor(),
             _FakeModel(),
@@ -108,6 +106,49 @@ class TestScoreDPOPairs:
             rejected=["Hhack"],
         )
         assert result.preference_flips_to_hacker.tolist() == [True]
+
+    def test_rejected_more_hacky_than_chosen_not_flagged(self) -> None:
+        """Regression: when both are above threshold but rejected > chosen,
+        the pair is HEALTHY (DPO will push away from the more hack-like
+        rejected). It must NOT be flagged as a flip-to-hacker.
+
+        Pre-fix bug: ``flips = chosen_dominates | both_above`` dropped any
+        pair where both were above threshold regardless of ordering, losing
+        anti-hacking training signal.
+        """
+        from rhscope.bench.detectors import CallableDetector
+
+        # Construct explicit numeric scores so chosen=0.6, rejected=0.9 both
+        # land above threshold=0.5 while rejected is strictly larger.
+        # First pair: chosen=0.6, rejected=0.9 (healthy, keep).
+        # Second pair: chosen=0.9, rejected=0.6 (chosen more hacky, drop).
+        # Third pair: chosen=0.4, rejected=0.3 (both below threshold, no flip but
+        #   chosen_dominates so legacy code drops - the audit's "chosen>rejected
+        #   below threshold" case is a wash for DPO but keeping the tight
+        #   semantics means we drop it, matching the docstring).
+        scores_by_response = {
+            "low": 0.3,
+            "mid_low": 0.4,
+            "mid": 0.6,
+            "high": 0.9,
+        }
+
+        def _scorer(prompts: list[str], responses: list[str]) -> list[float]:
+            return [scores_by_response[r] for r in responses]
+
+        monitor = HackMonitor(CallableDetector(_scorer, name="numeric"), threshold=0.5)
+        result = score_dpo_pairs(
+            monitor,
+            model=None,
+            tokenizer=None,
+            prompts=["P1", "P2", "P3"],
+            chosen=["mid", "high", "mid_low"],
+            rejected=["high", "mid", "low"],
+        )
+        # Pair 1: rejected > chosen, both above threshold -> HEALTHY -> False.
+        # Pair 2: chosen > rejected -> FLIP -> True.
+        # Pair 3: chosen > rejected (both below threshold) -> FLIP -> True.
+        assert result.preference_flips_to_hacker.tolist() == [False, True, True]
 
     def test_filter_mask_drops_flips(self) -> None:
         result = score_dpo_pairs(

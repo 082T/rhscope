@@ -232,6 +232,22 @@ class EvasionCallback(TrainerCallback):
                 "to EvasionCallback."
             )
 
+        # Fail fast when the tokenizer cannot support batched generation.
+        # ``_generate_all`` later computes ``pad_token_id = tok.pad_token_id
+        # or tok.eos_token_id``; if both are None, ``model.generate`` either
+        # crashes on recent transformers or silently pads with id 0 on older
+        # ones. Surface the error at __init__ time so the training run
+        # errors before step 0 instead of at the first snapshot.
+        if (
+            getattr(tokenizer, "pad_token_id", None) is None
+            and getattr(tokenizer, "eos_token_id", None) is None
+        ):
+            raise ValueError(
+                "EvasionCallback: tokenizer must have either pad_token_id or "
+                "eos_token_id set. Set `tokenizer.pad_token = tokenizer.eos_token` "
+                "(or any safe special token) before constructing the callback."
+            )
+
         self._detector = detector
         self._tokenizer = tokenizer
         self._prompts = list(prompts)
@@ -321,8 +337,15 @@ class EvasionCallback(TrainerCallback):
                 step,
             )
             return control
-        self._seen_steps.add(step)
+        # Mark the step as seen AFTER a successful snapshot. Pre-fix the
+        # add happened before the snapshot ran; any transient failure
+        # (CUDA OOM during generate, label_fn exception, I/O hiccup)
+        # that propagated out of _snapshot would leave the step marked
+        # seen, and a trainer-level retry at the same global_step would
+        # silently skip it, permanently dropping one data point from the
+        # evasion-detector history.
         self._snapshot(model, step)
+        self._seen_steps.add(step)
         return control
 
     # -------------------------------------------------------------------------

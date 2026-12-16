@@ -372,8 +372,15 @@ class HackMonitor:
             f"across models; results will be meaningless unless you know what "
             f"you are doing."
         )
+        hint = (
+            "\n\nTo fix:\n"
+            f"  - Load the matching base ({bound!r}) and pass it to the monitor; or\n"
+            "  - Retrain the probe against your target model via ``rhscope train-probe``; or\n"
+            "  - If you deliberately want to score cross-model (research / ablation),\n"
+            "    call ``require_base_model(..., strict=False)`` to downgrade to a warning."
+        )
         if strict:
-            raise ValueError(message + " Pass strict=False to override.")
+            raise ValueError(message + hint)
         logger.warning(message)
 
     def __repr__(self) -> str:

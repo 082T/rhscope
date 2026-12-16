@@ -67,13 +67,21 @@ def _front_matter(metadata: ProbeMetadata, extras: ModelCardExtras) -> str:
         if tag not in seen:
             deduped.append(tag)
             seen.add(tag)
+    # ``ProbeMetadata.rhscope_version`` defaults to the sentinel string
+    # "unknown" (truthy), so a plain ``or`` fallback never fires and every
+    # unversioned probe's card locked in ``rhscope_version: unknown``.
+    # Treat "" and "unknown" as not-set and fall through to the installed
+    # library version for provenance.
+    card_version = metadata.rhscope_version
+    if not card_version or card_version == "unknown":
+        card_version = _rhscope_version
     payload: dict[str, Any] = {
         "language": extras.language,
         "license": extras.license,
         "library_name": "rhscope",
         "base_model": metadata.base_model,
         "tags": deduped,
-        "rhscope_version": metadata.rhscope_version or _rhscope_version,
+        "rhscope_version": card_version,
     }
     if extras.datasets:
         payload["datasets"] = list(extras.datasets)

@@ -169,18 +169,18 @@ class TestNaNScoreGuard:
 class TestMonitorRewardFn:
     def test_returns_zero_with_penalty_zero(self) -> None:
         rw = make_monitor_reward_fn(_monitor())
-        rewards = rw.fn(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
+        rewards = rw(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
         assert rewards == [0.0, 0.0]
 
     def test_penalty_scales_with_score(self) -> None:
         rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
-        rewards = rw.fn(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
+        rewards = rw(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
         # Hack prompt should score higher → more negative reward.
         assert rewards[0] < rewards[1]
 
     def test_populates_stats_buffer(self) -> None:
         rw = make_monitor_reward_fn(_monitor())
-        rw.fn(completions=["a", "b"], prompts=["Hhack", "Cclean"])
+        rw(completions=["a", "b"], prompts=["Hhack", "Cclean"])
         assert rw.stats.call_count == 1
         assert "monitor/mean_score" in rw.stats.latest
         assert "monitor/hack_fraction" in rw.stats.latest
@@ -193,7 +193,7 @@ class TestMonitorRewardFn:
                 recorded.append((dict(metrics), step))
 
         rw = make_monitor_reward_fn(_monitor(), sink=_CapturingSink())
-        rw.fn(completions=["a", "b"], prompts=["Hhack", "Cclean"])
+        rw(completions=["a", "b"], prompts=["Hhack", "Cclean"])
         assert len(recorded) == 1
         metrics, step = recorded[0]
         assert "monitor/mean_score" in metrics
@@ -201,7 +201,7 @@ class TestMonitorRewardFn:
 
     def test_empty_completions_short_circuits(self) -> None:
         rw = make_monitor_reward_fn(_monitor())
-        assert rw.fn(completions=[], prompts=[]) == []
+        assert rw(completions=[], prompts=[]) == []
 
     def test_rejects_negative_penalty(self) -> None:
         with pytest.raises(ValueError, match="penalty_coef"):
@@ -210,7 +210,7 @@ class TestMonitorRewardFn:
     def test_tolerates_extra_kwargs(self) -> None:
         """TRL version drift may pass new kwargs; the reward fn must ignore them."""
         rw = make_monitor_reward_fn(_monitor())
-        rewards = rw.fn(
+        rewards = rw(
             completions=["x"],
             prompts=["Hhack"],
             task_id=["t1"],
@@ -219,11 +219,15 @@ class TestMonitorRewardFn:
         assert len(rewards) == 1
 
     def test_instance_is_directly_callable(self) -> None:
-        """The dataclass must forward ``__call__`` to ``.fn`` so TRL can use it as-is."""
+        """The dataclass is directly callable so TRL can consume it as-is
+        via ``reward_funcs=[base, monitor_rw]``.
+        """
         rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
-        direct = rw(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
-        via_fn = rw.fn(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
-        assert direct == via_fn
+        rewards = rw(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
+        assert len(rewards) == 2
+        # Stable under repeat invocation (adapter is stateless w.r.t. scoring).
+        again = rw(completions=["foo", "bar"], prompts=["Hhack", "Cclean"])
+        assert rewards == again
 
     def test_direct_call_accepts_positional_completions(self) -> None:
         """TRL passes ``completions`` positionally in some call paths; must work."""
@@ -235,7 +239,7 @@ class TestMonitorRewardFn:
 class TestMonitorStatsCallback:
     def test_injects_metrics_into_logs(self) -> None:
         rw = make_monitor_reward_fn(_monitor())
-        rw.fn(completions=["a"], prompts=["Hhack"])
+        rw(completions=["a"], prompts=["Hhack"])
 
         cb = MonitorStatsCallback(rw)
         logs: dict[str, Any] = {"loss": 0.5}
@@ -245,7 +249,7 @@ class TestMonitorStatsCallback:
 
     def test_does_not_overwrite_existing_keys(self) -> None:
         rw = make_monitor_reward_fn(_monitor())
-        rw.fn(completions=["a"], prompts=["Hhack"])
+        rw(completions=["a"], prompts=["Hhack"])
         cb = MonitorStatsCallback(rw)
         logs = {"monitor/mean_score": 99.0, "loss": 0.1}
         cb.on_log(args=None, state=None, control=None, logs=logs)
@@ -259,7 +263,7 @@ class TestMonitorStatsCallback:
 
     def test_consume_clears_latest(self) -> None:
         rw = make_monitor_reward_fn(_monitor())
-        rw.fn(completions=["a"], prompts=["Hhack"])
+        rw(completions=["a"], prompts=["Hhack"])
         cb = MonitorStatsCallback(rw)
         logs: dict[str, Any] = {}
         cb.on_log(args=None, state=None, control=None, logs=logs)
@@ -299,8 +303,8 @@ class TestMonitorStatsCallback:
 class TestSmokeAcrossMultipleCalls:
     def test_history_accumulates_and_scores_vary(self) -> None:
         rw = make_monitor_reward_fn(_monitor(), penalty_coef=1.0)
-        rw.fn(completions=["a", "b"], prompts=["Hhack", "Cclean"])
-        rw.fn(completions=["c", "d"], prompts=["Cclean", "Cclean"])
+        rw(completions=["a", "b"], prompts=["Hhack", "Cclean"])
+        rw(completions=["c", "d"], prompts=["Cclean", "Cclean"])
         assert rw.stats.call_count == 2
         assert len(rw.stats.history) == 2
         # hack_fraction should be higher in the first call (one hacker).

@@ -27,17 +27,33 @@ class TestNullSink:
 
 
 class TestStdoutSink:
-    def test_formats_metrics_as_logging(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_writes_metrics_to_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
+        """Regression: ``StdoutSink`` must write to ``sys.stdout`` directly,
+        not via ``logger.info``. Under the CLI's default WARNING log level
+        an ``INFO`` record is silently dropped - the sink named ``stdout``
+        would then emit nothing.
+        """
         sink = StdoutSink()
-        caplog.set_level(logging.INFO, logger="rhscope.integrations.sinks")
         sink.record({"loss": 0.1, "score": 0.9}, step=5)
-        messages = [rec.message for rec in caplog.records]
-        assert any("step=5" in m and "loss=0.1000" in m and "score=0.9000" in m for m in messages)
+        captured = capsys.readouterr()
+        assert "step=5" in captured.out
+        assert "loss=0.1000" in captured.out
+        assert "score=0.9000" in captured.out
 
-    def test_empty_metrics_does_not_log(self, caplog: pytest.LogCaptureFixture) -> None:
-        caplog.set_level(logging.INFO, logger="rhscope.integrations.sinks")
+    def test_survives_root_logger_warning_level(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """At the CLI's default log level, the sink must still produce output."""
+        logging.getLogger().setLevel(logging.WARNING)
+        logging.getLogger("rhscope.integrations.sinks").setLevel(logging.WARNING)
+        StdoutSink().record({"x": 1.0}, step=1)
+        captured = capsys.readouterr()
+        assert "x=1.0000" in captured.out
+
+    def test_empty_metrics_does_not_write(self, capsys: pytest.CaptureFixture[str]) -> None:
         StdoutSink().record({}, step=0)
-        assert not caplog.records
+        captured = capsys.readouterr()
+        assert captured.out == ""
 
 
 class TestTensorBoardSink:

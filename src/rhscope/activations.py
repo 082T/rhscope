@@ -189,6 +189,14 @@ def compute_tokenizer_fingerprint(tokenizer: PreTrainedTokenizerBase) -> str:
         str(getattr(tokenizer, "unk_token_id", "")),
         str(getattr(tokenizer, "model_max_length", "")),
         str(getattr(tokenizer, "chat_template", "") or ""),
+        # ``padding_side`` and ``truncation_side`` determine which end of
+        # over-long / under-long inputs the model sees. Without these in
+        # the fingerprint, swapping ``truncation_side`` from "right" to
+        # "left" (natural for chat-first models where the prompt tail
+        # matters more than the preamble) silently serves back cached
+        # activations computed from a differently-sliced input.
+        str(getattr(tokenizer, "padding_side", "")),
+        str(getattr(tokenizer, "truncation_side", "")),
     )
     if not any(pieces[1:]):
         # None of the salient attributes are populated - likely a fake
@@ -255,9 +263,20 @@ def _pool(
     Pad tokens (``attention_mask == 0``) are ignored for all strategies.
     """
     if pooling == "last_token":
-        seq_lens = attention_mask.sum(dim=1) - 1
+        # Padding-side-agnostic: index of the rightmost ``1`` in each row.
+        # ``sum(dim=1) - 1`` only works for right-padding; chat-first
+        # tokenizers (Qwen2.5-Coder-Instruct, Llama-Instruct, Mistral-
+        # Instruct) default to ``padding_side="left"``, where that formula
+        # points into the pad prefix and silently pools a pad activation.
+        # ``(mask * position).argmax(dim=1)`` returns the last True position
+        # regardless of pad side.
+        positions = torch.arange(
+            attention_mask.shape[1], device=attention_mask.device
+        ).unsqueeze(0)
+        masked_positions = positions * attention_mask
+        last_token_idx = masked_positions.argmax(dim=1)
         batch_idx = torch.arange(hidden.shape[0], device=hidden.device)
-        return hidden[batch_idx, seq_lens]
+        return hidden[batch_idx, last_token_idx]
     if pooling == "mean":
         mask = attention_mask.unsqueeze(-1).to(hidden.dtype)
         summed = (hidden * mask).sum(dim=1)

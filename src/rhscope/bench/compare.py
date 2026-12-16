@@ -271,7 +271,17 @@ def compare_detectors(
     for i, (name, detector) in enumerate(detectors.items()):
         logger.info("Scoring detector %r (%d/%d)", name, i + 1, len(names))
         raw = detector.score_batch(prompts, responses)
-        score_matrix[i] = np.asarray(raw, dtype=np.float64)
+        arr = np.asarray(raw, dtype=np.float64)
+        # Mirror ``RHDetectBench.evaluate``'s shape check so a buggy
+        # detector that returns the wrong length produces a clear,
+        # detector-named error instead of a cryptic numpy broadcast
+        # failure deep in the loop.
+        if arr.shape != (len(examples),):
+            raise ValueError(
+                f"detector {name!r} returned shape {arr.shape} for a batch "
+                f"of {len(examples)} examples; expected ({len(examples)},)."
+            )
+        score_matrix[i] = arr
 
     thresholds = np.asarray(
         [_youden_j_threshold(score_matrix[i], labels) for i in range(len(names))],

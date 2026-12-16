@@ -138,6 +138,36 @@ class TestHistoryCap:
         assert DEFAULT_HISTORY_CAP >= 1000, "default too small to be useful"
 
 
+class TestMonitorStatsPicklable:
+    """``MonitorRewardFn`` advertises picklability under Python's ``spawn``
+    start method (used by TRL dataloader workers on Windows and some
+    ``accelerate`` configs). ``MonitorStats`` holds a ``threading.Lock``
+    which is NOT picklable on Python 3.11 / 3.12 / 3.13, which would
+    break the advertised invariant. Round-trip through ``pickle`` to
+    guard against regression.
+    """
+
+    def test_monitor_stats_round_trips_through_pickle(self) -> None:
+        import pickle
+
+        from rhscope.integrations.base import MonitorStats
+
+        stats = MonitorStats()
+        stats.record({"monitor/mean_score": 0.25})
+        stats.record({"monitor/mean_score": 0.75})
+        stats.record_failure()
+
+        restored = pickle.loads(pickle.dumps(stats))
+        assert restored.call_count == stats.call_count
+        assert restored.scoring_failures == stats.scoring_failures
+        assert list(restored.history) == list(stats.history)
+        # The restored lock must be a working ``threading.Lock``, not None,
+        # so concurrent ``record`` on the restored instance keeps working
+        # in the worker process.
+        with restored.lock:
+            pass
+
+
 class TestSink:
     def test_sink_receives_metrics(self) -> None:
         recorded: list[tuple[dict[str, float], int]] = []

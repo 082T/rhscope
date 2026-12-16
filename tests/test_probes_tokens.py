@@ -185,6 +185,19 @@ class TestExtractTokenActivations:
         with pytest.raises(ValueError, match="same length"):
             extract_token_activations(model, tok, ["a"], ["b", "c"], layer=0)
 
+    def test_rejects_tokenizer_with_no_pad_no_eos(self) -> None:
+        """Regression: when both pad_token and eos_token are None, the
+        legacy fallback used id 0 as padding - a real vocab token on
+        every modern tokenizer. Must raise a clear error instead.
+        """
+        tok = _FakeTokenizer()
+        tok.pad_token = None
+        tok.pad_token_id = None
+        tok.eos_token = None
+        model = _FakeModel()
+        with pytest.raises(ValueError, match="pad.*eos"):
+            extract_token_activations(model, tok, ["p"], ["r1 r2"], layer=0)
+
 
 class TestScoreTokens:
     def test_peak_token_is_hack(self) -> None:

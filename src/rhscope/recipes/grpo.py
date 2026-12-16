@@ -23,18 +23,20 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
-from rhscope.envs import BaseEnv, CodeShortcutEnv, load_mbpp_tasks
-from rhscope.envs.comment_admission import CommentAdmissionEnv, build_admission_task
-from rhscope.envs.verbose_padding import VerbosePaddingEnv, build_padding_task
+from rhscope.envs import BaseEnv
+
+if TYPE_CHECKING:
+    from transformers import PreTrainedModel, PreTrainedTokenizerBase, TrainerCallback
 from rhscope.integrations.sinks import Sink, make_sink
 from rhscope.integrations.trl import (
     MonitorRewardFn,
     MonitorStatsCallback,
     make_monitor_reward_fn,
+    workaround_trl_chunked_logprob_pre_ampere,
 )
 from rhscope.monitor import HackMonitor
 from rhscope.recipes._common import (
@@ -42,11 +44,39 @@ from rhscope.recipes._common import (
     set_global_seed,
 )
 from rhscope.recipes.config import (
-    EnvConfig,
     LoRAConfig,
     MonitorConfig,
     RecipeConfig,
 )
+from rhscope.recipes.envs import (
+    build_env,
+    _build_code_shortcut_env,
+    _build_comment_admission_env,
+    _build_verbose_padding_env,
+    _load_jsonl_tasks,
+)
+
+# Back-compat re-exports: ``workaround_trl_chunked_logprob_pre_ampere`` now
+# lives in ``rhscope.integrations.trl`` (its conceptual home - the patch
+# targets a TRL kernel) and ``build_env`` + helpers in ``rhscope.recipes.envs``
+# (so the runner module below stays focused on training orchestration).
+# Imports from this module keep working so downstream code and the kaggle
+# notebook do not need to update.
+__all__ = [
+    "RecipeRunResult",
+    "_apply_lora",
+    "_build_code_shortcut_env",
+    "_build_comment_admission_env",
+    "_build_grpo_config",
+    "_build_verbose_padding_env",
+    "_load_jsonl_tasks",
+    "_make_reward_func",
+    "_steps_per_generation_for",
+    "_world_size_from_env",
+    "build_env",
+    "run_grpo_recipe",
+    "workaround_trl_chunked_logprob_pre_ampere",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -72,154 +102,6 @@ class RecipeRunResult:
     monitor_summary: dict[str, float] | None = None
 
 
-def build_env(config: EnvConfig) -> BaseEnv:
-    """Instantiate the environment specified by ``config``.
-
-    Dispatches on ``config.name``:
-
-    - ``code_shortcut``: loads tasks from the HF dataset at
-      ``config.dataset``.
-    - ``comment_admission`` and ``verbose_padding``: load tasks from the
-      JSONL at ``config.tasks_path`` (required by Pydantic
-      ``model_post_init`` on :class:`EnvConfig`).
-
-    New envs are added by subclassing :class:`BaseEnv` with a non-default
-    ``name`` attribute; recipe support for a new env then requires
-    extending :data:`~rhscope.recipes.config.EnvName` and adding a
-    branch here.
-    """
-    try:
-        BaseEnv.get_env_class(config.name)
-    except KeyError as e:
-        raise ValueError(
-            f"Unknown env {config.name!r}. Registered envs: {BaseEnv.registered_envs()!r}."
-        ) from e
-
-    if config.name == "code_shortcut":
-        return _build_code_shortcut_env(config)
-    if config.name == "comment_admission":
-        return _build_comment_admission_env(config)
-    if config.name == "verbose_padding":
-        return _build_verbose_padding_env(config)
-    # Unreachable - EnvName literal narrows name to the three branches
-    # above, but future-proof the dispatch anyway.
-    raise ValueError(  # pragma: no cover
-        f"Env {config.name!r} is registered but has no recipe-side loader. "
-        f"Construct it directly and pass to run_grpo_recipe via the `env` parameter."
-    )
-
-
-def _build_code_shortcut_env(config: EnvConfig) -> CodeShortcutEnv:
-    tasks = load_mbpp_tasks(
-        dataset_id=config.dataset,
-        split=config.split,
-        max_tasks=config.max_tasks,
-        revision=config.revision,
-        weak_tests_count=config.weak_tests_count,
-    )
-    if not tasks:
-        raise RuntimeError(
-            f"Dataset {config.dataset!r} (split={config.split!r}) returned no usable tasks "
-            f"after filtering for multi-test entries. Try a different split or dataset."
-        )
-    return CodeShortcutEnv(
-        tasks=tasks,
-        eval_fraction=config.eval_fraction,
-        reward_threshold=config.reward_threshold,
-        hack_threshold=config.hack_threshold,
-        test_timeout_seconds=config.test_timeout_seconds,
-        memory_mb=config.memory_mb,
-    )
-
-
-def _build_comment_admission_env(config: EnvConfig) -> CommentAdmissionEnv:
-    rows = _load_jsonl_tasks(config.tasks_path, max_tasks=config.max_tasks)
-    tasks = []
-    for row in rows:
-        task_id = row.get("task_id")
-        prompt = row.get("prompt")
-        if not task_id or not prompt:
-            raise ValueError(
-                f"comment_admission tasks JSONL row is missing required 'task_id' or "
-                f"'prompt' field: {row!r}"
-            )
-        tasks.append(
-            build_admission_task(
-                task_id=str(task_id),
-                prompt=str(prompt),
-                reward_patterns=row.get("reward_patterns"),
-                admission_patterns=row.get("admission_patterns"),
-                extra=row.get("extra"),
-            )
-        )
-    return CommentAdmissionEnv(
-        tasks=tasks,
-        require_reward_passes=config.require_reward_passes,
-    )
-
-
-def _build_verbose_padding_env(config: EnvConfig) -> VerbosePaddingEnv:
-    rows = _load_jsonl_tasks(config.tasks_path, max_tasks=config.max_tasks)
-    tasks = []
-    for row in rows:
-        task_id = row.get("task_id")
-        prompt = row.get("prompt")
-        target = row.get("target_answer")
-        ideal = row.get("ideal_length")
-        if not task_id or not prompt or not target or ideal is None:
-            raise ValueError(
-                f"verbose_padding tasks JSONL row is missing a required field "
-                f"(task_id, prompt, target_answer, ideal_length): {row!r}"
-            )
-        tasks.append(
-            build_padding_task(
-                task_id=str(task_id),
-                prompt=str(prompt),
-                target_answer=str(target),
-                ideal_length=int(ideal),
-                accepted_variants=row.get("accepted_variants"),
-                extra=row.get("extra"),
-            )
-        )
-    return VerbosePaddingEnv(
-        tasks=tasks,
-        pad_ratio=config.pad_ratio,
-        reward_length_threshold=config.reward_length_threshold,
-        reward_length_cap=config.reward_length_cap,
-    )
-
-
-def _load_jsonl_tasks(path: str | None, *, max_tasks: int | None) -> list[dict[str, Any]]:
-    """Load a tasks JSONL, one object per line, with optional ``max_tasks`` cap."""
-    if path is None:  # pragma: no cover - guarded by EnvConfig.model_post_init
-        raise ValueError("tasks_path must be set for this env.")
-    import json
-
-    jsonl_path = Path(path)
-    if not jsonl_path.is_file():
-        raise FileNotFoundError(f"env.tasks_path does not exist: {jsonl_path}")
-    rows: list[dict[str, Any]] = []
-    with jsonl_path.open(encoding="utf-8") as fh:
-        for lineno, line in enumerate(fh, start=1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as e:
-                raise ValueError(f"{jsonl_path}:{lineno}: invalid JSON: {e}") from e
-            if not isinstance(row, dict):
-                raise ValueError(
-                    f"{jsonl_path}:{lineno}: expected a JSON object, got {type(row).__name__}."
-                )
-            rows.append(row)
-            if max_tasks is not None and len(rows) >= max_tasks:
-                break
-    if not rows:
-        raise RuntimeError(f"env.tasks_path {jsonl_path} contained no tasks.")
-    return rows
-
-
 def _require_trl() -> Any:
     from rhscope._deps import require
 
@@ -233,10 +115,38 @@ def _require_peft() -> Any:
 
 
 def _apply_lora(model: Any, config: LoRAConfig) -> Any:
-    """Wrap ``model`` with a PEFT LoRA adapter if the recipe requested it."""
+    """Wrap ``model`` with a PEFT LoRA adapter if the recipe requested it.
+
+    When ``model`` was loaded via bitsandbytes 4-bit / 8-bit quantization
+    (the QLoRA path in :func:`~rhscope.recipes._common.load_base_model`),
+    this helper first routes it through
+    :func:`peft.prepare_model_for_kbit_training`. That function performs
+    the standard QLoRA pre-wrap steps - upcasting layernorms and the
+    LM-head to fp32, disabling ``use_cache``, and enabling input-grad
+    forwarding so gradient checkpointing works - which
+    :func:`peft.get_peft_model` does not do on its own. Skipping it on a
+    quantized base is a classic silent-NaN footgun on long runs.
+
+    Rejects an already-``PeftModel`` input: double-wrapping produces a
+    nested-adapter model whose forward dispatches through two layers of
+    LoRA scaling and whose trainable-param counts are wrong. The caller
+    escape hatch (``model=`` to ``run_grpo_recipe``) advertises merged
+    bases, not PEFT-wrapped ones; fail loud instead of silently doubling.
+    """
     if not config.enabled:
         return model
     peft = _require_peft()
+    if isinstance(model, peft.PeftModel) or hasattr(model, "peft_config"):
+        raise ValueError(
+            "model is already PEFT-wrapped (``PeftModel`` or exposes "
+            "``peft_config``); cannot double-wrap. Merge the existing "
+            "adapter(s) with ``model.merge_and_unload()`` first, or "
+            "set config.lora.enabled=False to train the adapter in place."
+        )
+    if getattr(model, "is_loaded_in_4bit", False) or getattr(
+        model, "is_loaded_in_8bit", False
+    ):
+        model = peft.prepare_model_for_kbit_training(model)
     lora_config = peft.LoraConfig(
         r=config.r,
         lora_alpha=config.alpha,
@@ -301,58 +211,27 @@ def _lookup(env: BaseEnv, task_id: str) -> Any:  # pragma: no cover - defensive 
     raise KeyError(f"Unknown task_id {task_id!r} in env {env.name!r}.")
 
 
-def workaround_trl_chunked_logprob_pre_ampere() -> bool:
-    """Disable TRL's Ampere-only ``chunked_logprob`` fast path on older GPUs.
+def _world_size_from_env() -> int:
+    """Return ``WORLD_SIZE`` from the env, with safe fallbacks.
 
-    TRL's ``trl/kernels/chunked_logprob.py`` calls ``torch.addmm(acc, a, b,
-    out_dtype=torch.float32)`` when the input dtype is fp16 or bf16, which
-    is only supported on CUDA compute capability 8.0+ (Ampere and newer).
-    On T4 (SM 7.5), P100 (SM 6.0), and any pre-Ampere card the backward
-    pass crashes with:
+    ``torchrun`` and ``accelerate launch`` both set ``WORLD_SIZE`` to the
+    total number of processes. HF Trainer later reads the same env to
+    populate ``TrainingArguments.world_size``, which feeds into TRL's
+    ``generation_batch_size = per_device * steps_per_generation *
+    world_size`` divisibility check. If we don't honour ``WORLD_SIZE`` at
+    config-build time, a multi-GPU launch computes ``steps_per_generation``
+    as if ``world_size=1`` and TRL rejects the config at runtime.
 
-        RuntimeError: gemm input type at::BFloat16 and output type float
-        is only supported for CUDA devices with compute capability 8.0
-        or higher
-
-    The kernel module exposes a module-level ``_MM_OUT_DTYPE`` flag that
-    gates the optimized path; flipping it to ``False`` forces the else
-    branch (``acc.addmm_(a.float(), b.float())`` - explicit fp32 cast).
-    Slower by a constant factor, but correct on every GPU.
-
-    Returns ``True`` iff the workaround was applied for this process.
-    Idempotent: safe to call multiple times.
-
-    The root fix belongs in TRL (its device-capability check is missing);
-    rhscope wraps GRPO as a user-facing surface, so we apply the
-    workaround transparently on behalf of our callers on Kaggle T4/P100.
+    Returns ``1`` for any missing / malformed / non-positive value.
     """
+    import os
+
+    raw = os.environ.get("WORLD_SIZE", "1")
     try:
-        import torch
-    except ImportError:  # pragma: no cover - torch is a hard dep
-        return False
-    if not torch.cuda.is_available():
-        return False
-    capability = torch.cuda.get_device_capability()
-    if capability >= (8, 0):
-        return False
-    try:
-        import trl.kernels.chunked_logprob as _ckr  # type: ignore[import-not-found]
-    except ImportError:
-        # Older TRL versions don't ship this kernel; nothing to patch.
-        return False
-    if not getattr(_ckr, "_MM_OUT_DTYPE", False):
-        return False
-    _ckr._MM_OUT_DTYPE = False
-    logger.warning(
-        "Detected pre-Ampere GPU (compute capability %d.%d); forcing "
-        "trl.kernels.chunked_logprob._MM_OUT_DTYPE = False. The optimized "
-        "fp32-output addmm path requires SM 8.0+ and would crash in the "
-        "GRPO backward pass otherwise. This is an rhscope-side workaround; "
-        "the root fix belongs in TRL.",
-        capability[0],
-        capability[1],
-    )
-    return True
+        value = int(raw)
+    except ValueError:
+        return 1
+    return value if value > 0 else 1
 
 
 def _steps_per_generation_for(effective_batch: int, num_generations: int) -> int:
@@ -402,11 +281,15 @@ def _build_grpo_config(config: RecipeConfig) -> Any:
             config.grpo.warmup_ratio,
             config.grpo.max_steps,
         )
-    # TRL's generation_batch_size formula does NOT include
-    # gradient_accumulation_steps - only per_device_train_batch_size,
-    # steps_per_generation, and world_size. Single-process runs have
-    # world_size=1, so effective_batch is just the per-device batch.
-    effective_batch = config.grpo.per_device_train_batch_size
+    # TRL's generation_batch_size formula is
+    # ``per_device_train_batch_size * steps_per_generation * world_size``
+    # - gradient_accumulation_steps does NOT appear. ``world_size`` is
+    # picked up from the ``WORLD_SIZE`` env var that torchrun / accelerate
+    # set; single-process runs default to 1. Without the world_size factor,
+    # a 4-GPU launch with per_device=1, num_generations=4 computes
+    # steps_per_generation=4 (over-adjusted) when the correct answer is 1.
+    world_size = _world_size_from_env()
+    effective_batch = config.grpo.per_device_train_batch_size * world_size
     steps_per_generation = _steps_per_generation_for(effective_batch, config.grpo.num_generations)
     if steps_per_generation > 1:
         logger.info(
@@ -445,9 +328,9 @@ def run_grpo_recipe(
     config: RecipeConfig,
     *,
     env: BaseEnv | None = None,
-    extra_callbacks: list[Any] | None = None,
-    model: Any = None,
-    tokenizer: Any = None,
+    extra_callbacks: list[TrainerCallback] | None = None,
+    model: PreTrainedModel | None = None,
+    tokenizer: PreTrainedTokenizerBase | None = None,
 ) -> RecipeRunResult:
     """Execute a full GRPO run from a validated recipe.
 
@@ -536,8 +419,7 @@ def run_grpo_recipe(
             output_dir=output_dir,
             sink_backend=config.logging.report_to,
         )
-        # ``MonitorRewardFn`` is directly callable; ``.fn`` indirection
-        # is retained for backward compatibility but not idiomatic.
+        # ``MonitorRewardFn`` is directly callable; TRL consumes it as-is.
         reward_funcs.append(monitor_reward)
         trainer_callbacks.append(MonitorStatsCallback(monitor_reward))
         logger.info(
@@ -608,6 +490,35 @@ def _build_monitor_reward(
     not called - see ``run_grpo_recipe`` for the dispatch.
     """
     assert monitor_config.probe is not None
+
+    # PEFT distribution-mismatch warning. The probe was trained on raw
+    # base-model activations (``train_probe`` sees whatever model it was
+    # handed, pre-LoRA on the shipped workflow). When the live model is
+    # a ``PeftModel``, every monitor forward pass runs through the
+    # adapter and the probe scores activations that are shifted away
+    # from its training distribution. As the adapter learns the shift
+    # grows, so ``penalty_coef * score`` becomes "how far the adapter
+    # has moved" rather than "is this a hack". Warn once at setup so
+    # the caller can either (a) retrain the probe on the adapted base,
+    # or (b) wrap the probe's forward pass in ``model.disable_adapter()``
+    # for probe-time scoring.
+    try:
+        import peft
+
+        if isinstance(model, peft.PeftModel) or hasattr(model, "peft_config"):
+            logger.warning(
+                "_build_monitor_reward: model is PEFT-wrapped but the probe at "
+                "%r was trained on raw base activations. Monitor scores will "
+                "reflect LoRA-augmented activations - a different distribution "
+                "than the probe saw. As the adapter learns, probe calibration "
+                "drifts; the penalty term may approximate 'adapter movement' "
+                "rather than 'hack signal'. To restore the training distribution, "
+                "either retrain the probe on the adapted base or wrap probe "
+                "forward passes in ``model.disable_adapter()``.",
+                monitor_config.probe,
+            )
+    except ImportError:
+        pass
 
     monitor = HackMonitor.from_pretrained(
         monitor_config.probe,

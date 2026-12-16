@@ -65,6 +65,11 @@ data/*.log
 # Kaggle kernel outputs pulled via ``kaggle kernels output``. Probe
 # artifacts worth shipping go to HF Hub, not into the repo.
 kaggle-out/
+kaggle/evasion-demo-qwen25/output_v*/
+
+# One-off development scripts (underscore-prefixed). Keep the committed
+# ``scripts/`` content; ignore ad-hoc workbench shims.
+scripts/_*.py
 
 # Jupyter
 .ipynb_checkpoints/

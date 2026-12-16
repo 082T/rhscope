@@ -140,6 +140,42 @@ class TestRecipeConfig:
                 {"model": {"name_or_path": "foo/bar"}, "unknown_section": {}}
             )
 
+    def test_rejects_bf16_with_load_in_4bit(self) -> None:
+        """Regression: mixed-precision autocast (``bf16=True``) on a model
+        that was loaded with bitsandbytes 4-bit quantization would try to
+        ``.to(bf16)`` the already-quantized weights and either crash or
+        silently mismatch the autocast dtype against ``bnb_4bit_compute_dtype``.
+        bitsandbytes already sets activation dtype via ``bnb_4bit_compute_dtype``;
+        the training-side autocast knob must be left off.
+        """
+        with pytest.raises(ValidationError, match="load_in_4bit"):
+            RecipeConfig.model_validate(
+                {
+                    "model": {"name_or_path": "foo/bar", "load_in_4bit": True},
+                    "grpo": {"bf16": True},
+                }
+            )
+
+    def test_rejects_fp16_with_load_in_8bit(self) -> None:
+        with pytest.raises(ValidationError, match="load_in_8bit"):
+            RecipeConfig.model_validate(
+                {
+                    "model": {"name_or_path": "foo/bar", "load_in_8bit": True},
+                    "grpo": {"fp16": True},
+                }
+            )
+
+    def test_accepts_bf16_without_quantization(self) -> None:
+        """Baseline: bf16=True is fine for an un-quantized model."""
+        cfg = RecipeConfig.model_validate(
+            {
+                "model": {"name_or_path": "foo/bar"},
+                "grpo": {"bf16": True},
+            }
+        )
+        assert cfg.grpo.bf16 is True
+        assert cfg.model.load_in_4bit is False
+
 
 class TestLoadRecipe:
     def test_missing_file(self, tmp_path: Path) -> None:

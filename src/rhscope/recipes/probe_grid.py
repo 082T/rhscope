@@ -283,6 +283,12 @@ def train_probe_grid(
             "No default is assumed; pass your own Hub org/user."
         )
 
+    # Materialize ``models`` once so the duplicate-model check below and the
+    # main training loop can both iterate it. The annotated type is
+    # ``Iterable[ModelConfig]``; a generator passed by a caller would be
+    # exhausted by the first loop and the training loop would silently
+    # produce zero cells.
+    models = list(models)
     categories = list(categories)
     if include_general and GENERAL_KEY not in categories:
         work = [GENERAL_KEY, *categories]
@@ -458,6 +464,23 @@ def train_probe_grid(
                         error=f"{type(cell_exc).__name__}: {cell_exc}",
                     )
                 )
+
+        # End of per-model categories loop. On local-hardware grids
+        # (RTX 4080 Laptop, 12 GB VRAM), keeping the previous model's
+        # weights live while ``model_loader`` loads the next one OOMs
+        # the second iteration before ``from_pretrained`` even finishes.
+        # Drop refs and ask the CUDA caching allocator to release.
+        del model, tokenizer
+        import gc
+
+        gc.collect()
+        try:
+            import torch as _torch
+
+            if _torch.cuda.is_available():
+                _torch.cuda.empty_cache()
+        except ImportError:  # pragma: no cover - torch is a hard dep
+            pass
 
     logger.info(
         "Probe grid complete: %d cells (%d weak).",

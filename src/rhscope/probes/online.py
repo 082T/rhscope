@@ -191,6 +191,12 @@ class OnlineProbe(Probe):
 
     def _update(self, which: str, activations: torch.Tensor | np.ndarray) -> None:
         arr = self._as_tensor(activations)
+        if arr.ndim != 2:
+            raise ValueError(
+                f"{which}_activations must be 2-D (N, hidden_dim); "
+                f"got shape {tuple(arr.shape)}. A single activation should be "
+                f"passed as shape (1, hidden_dim), not (hidden_dim,)."
+            )
         if arr.shape[0] == 0:
             return
         if arr.shape[1] != self._metadata.hidden_dim:

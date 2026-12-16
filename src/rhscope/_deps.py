@@ -80,10 +80,20 @@ def require(
     """
     try:
         return importlib.import_module(package)
-    except ImportError as e:  # pragma: no branch - exercised by tests
+    except (ImportError, OSError, RuntimeError, AttributeError) as e:
+        # Beyond ImportError we also catch:
+        # - OSError: Windows ``WinError 126`` ("specified module could not
+        #   be found") for broken CUDA DLLs under ``torch`` / ``bitsandbytes``.
+        # - RuntimeError: CUDA init failures that fire at module import time.
+        # - AttributeError: partially-installed packages exposing a top-level
+        #   module whose submodules fail to resolve.
+        # The install hint is the right fix for every one of these on a
+        # local-first workstation install; the ``MissingDependencyError``
+        # contract advertises exactly that.
         feature_phrase = f"rhscope's {feature}" if feature else "This feature"
         message = (
-            f"{feature_phrase} requires the `{package}` package. {_extras_hint(package, extra)}"
+            f"{feature_phrase} requires the `{package}` package "
+            f"({type(e).__name__}: {e}). {_extras_hint(package, extra)}"
         )
         raise MissingDependencyError(message) from e
 
@@ -93,5 +103,10 @@ def is_available(package: str) -> bool:
     try:
         importlib.import_module(package)
         return True
-    except ImportError:
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        # Mirrors ``require``'s broader catch: broken-CUDA installs on
+        # Windows raise OSError, half-installed packages can raise
+        # AttributeError, and lazy CUDA init can raise RuntimeError at
+        # import time. All three mean "feature not usable" for the
+        # feature-gating caller.
         return False

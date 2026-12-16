@@ -27,6 +27,7 @@ Use::
 from __future__ import annotations
 
 import logging
+import math
 import os
 import shutil
 import signal
@@ -150,11 +151,16 @@ def _posix_preexec(
     def _apply() -> None:
         if cpu_seconds is not None:
             # Hard cap on CPU seconds. +1 for soft/hard spread so the kernel
-            # gets a chance to deliver SIGXCPU cleanly.
-            hard = int(cpu_seconds) + 1
+            # gets a chance to deliver SIGXCPU cleanly. ``math.ceil`` + the
+            # ``max(1, ...)`` floor avoids truncating sub-second budgets to
+            # ``RLIMIT_CPU=(0, 1)``, which SIGXCPUs the child immediately on
+            # Linux and makes every sub-second-timeout run come back as a
+            # spurious timeout.
+            soft = max(1, math.ceil(cpu_seconds))
+            hard = soft + 1
             resource.setrlimit(  # type: ignore[attr-defined,unused-ignore]
                 resource.RLIMIT_CPU,  # type: ignore[attr-defined,unused-ignore]
-                (int(cpu_seconds), hard),
+                (soft, hard),
             )
         if memory_bytes is not None:
             # RLIMIT_AS sets the virtual memory size cap on Linux; macOS

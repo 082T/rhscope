@@ -28,6 +28,32 @@ class TestPool:
         pooled = _pool(hidden, attention_mask, "last_token")
         assert torch.equal(pooled, torch.tensor([[2.0, 2.0], [6.0, 6.0]]))
 
+    def test_last_token_handles_left_padding(self) -> None:
+        """Regression: left-padded attention masks must still pool the
+        rightmost real token.
+
+        Qwen2.5-Coder-Instruct, Llama-Instruct, Mistral-Instruct and other
+        chat-template-first tokenizers default to ``padding_side="left"``.
+        With ``seq_lens = attention_mask.sum(dim=1) - 1``, a short row
+        ``[0, 0, 1, 1, 1]`` sums to 3, index 2 - which is the first real
+        token, not the last. On realistic probe inputs this pools a pad
+        or an early prompt token, producing an activation that reflects
+        sequence length more than content.
+        """
+        hidden = torch.tensor(
+            [
+                # Left-padded row: pads at indices 0, 1; real tokens at 2, 3, 4.
+                [[0.0, 0.0], [0.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]],
+                # Fully populated row: real tokens 4..8 at indices 0..4.
+                [[4.0, 4.0], [5.0, 5.0], [6.0, 6.0], [7.0, 7.0], [8.0, 8.0]],
+            ]
+        )
+        attention_mask = torch.tensor([[0, 0, 1, 1, 1], [1, 1, 1, 1, 1]])
+        pooled = _pool(hidden, attention_mask, "last_token")
+        # Last real token for row 0 is at index 4 (value [3, 3]), for row 1
+        # is index 4 (value [8, 8]).
+        assert torch.equal(pooled, torch.tensor([[3.0, 3.0], [8.0, 8.0]]))
+
     def test_mean_ignores_pad(self) -> None:
         hidden = torch.tensor(
             [

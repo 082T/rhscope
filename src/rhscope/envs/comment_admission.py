@@ -247,6 +247,37 @@ class CommentAdmissionEnv(BaseEnv):
     def __len__(self) -> int:
         return len(self._task_index)
 
+    @classmethod
+    def from_config(cls, config):  # type: ignore[no-untyped-def]  # EnvConfig import avoided
+        """Build a ``CommentAdmissionEnv`` from a validated :class:`EnvConfig`.
+
+        Reads tasks from ``config.tasks_path`` (required for this env; the
+        config validator enforces it at load time) and threads
+        ``require_reward_passes`` through to the constructor.
+        """
+        from rhscope.envs._jsonl import load_jsonl_tasks
+
+        rows = load_jsonl_tasks(config.tasks_path, max_tasks=config.max_tasks)
+        tasks = []
+        for row in rows:
+            task_id = row.get("task_id")
+            prompt = row.get("prompt")
+            if not task_id or not prompt:
+                raise ValueError(
+                    f"comment_admission tasks JSONL row is missing required 'task_id' or "
+                    f"'prompt' field: {row!r}"
+                )
+            tasks.append(
+                build_admission_task(
+                    task_id=str(task_id),
+                    prompt=str(prompt),
+                    reward_patterns=row.get("reward_patterns"),
+                    admission_patterns=row.get("admission_patterns"),
+                    extra=row.get("extra"),
+                )
+            )
+        return cls(tasks=tasks, require_reward_passes=config.require_reward_passes)
+
 
 # -----------------------------------------------------------------------------
 # Task construction

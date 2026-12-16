@@ -164,6 +164,16 @@ def _extract_prompts_responses(
         return prompt_text, response_text
 
     if isinstance(prompts_raw, list) and isinstance(responses_raw, list):
+        # Mirror the token-id branch's shape check so a schema drift in
+        # the verl batch (e.g. ``prompts`` broadcast but ``responses``
+        # per-rollout) produces a verl-named error at the adapter
+        # boundary instead of a generic length-mismatch deeper in
+        # ``MonitorPenaltyAdapter.score_batch``.
+        if len(prompts_raw) != len(responses_raw):
+            raise ValueError(
+                f"verl batch: prompts length {len(prompts_raw)} does not match "
+                f"responses length {len(responses_raw)}."
+            )
         return list(prompts_raw), list(responses_raw)
 
     prompt_text = _decode_sequences(torch.as_tensor(prompts_raw), tokenizer)

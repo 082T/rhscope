@@ -172,11 +172,17 @@ class LogisticProbe(Probe):
         self._weights = state["weights"].to(torch.float32)
         self._bias = state["bias"].to(torch.float32)
         self._l2 = float(self._metadata.extra.get("l2", 1.0))
+        self._max_iter = int(self._metadata.extra.get("max_iter", 200))
 
     @classmethod
     def _construct(cls, metadata: ProbeMetadata) -> LogisticProbe:
         l2 = float(metadata.extra.get("l2", 1.0))
-        return cls(metadata=metadata, l2=l2)
+        # Previously ``_construct`` ignored ``max_iter`` in metadata.extra
+        # and always used the constructor default (200). A probe fit with
+        # ``max_iter=500`` then round-tripped as ``max_iter=200``, and a
+        # subsequent load+resave silently rewrote the stored value.
+        max_iter = int(metadata.extra.get("max_iter", 200))
+        return cls(metadata=metadata, l2=l2, max_iter=max_iter)
 
     # --- internal ---------------------------------------------------------
 

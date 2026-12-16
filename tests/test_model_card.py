@@ -66,6 +66,32 @@ class TestFrontMatter:
         payload = yaml.safe_load(front)
         assert payload["datasets"] == ["foo/bar"]
 
+    def test_default_rhscope_version_resolves_to_installed(self) -> None:
+        """Regression: ``ProbeMetadata`` default is ``"unknown"`` (truthy),
+        so ``metadata.rhscope_version or installed_version`` short-circuited
+        to ``"unknown"`` instead of falling through. Every probe trained
+        without an explicit version pin wrote ``rhscope_version: unknown``
+        into the Hub model card indefinitely.
+        """
+        from rhscope.metadata import ProbeMetadata
+
+        meta = ProbeMetadata(
+            base_model="org/base",
+            layer=4,
+            pooling="last_token",
+            probe_type="dom",
+            category="code_shortcut",
+            hidden_dim=8,
+        )
+        # metadata.rhscope_version is the default "unknown".
+        assert meta.rhscope_version == "unknown"
+        card = render_model_card(meta)
+        front = card.split("---\n")[1]
+        payload = yaml.safe_load(front)
+        # The card must report the actual installed library version, not "unknown".
+        assert payload["rhscope_version"] != "unknown"
+        assert payload["rhscope_version"]
+
     def test_tags_dedupe_and_preserve_order(self) -> None:
         card = render_model_card(
             _metadata(category="verbosity"),

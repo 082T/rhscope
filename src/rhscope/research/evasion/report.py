@@ -31,6 +31,12 @@ class DriftReport:
             detectable *if* you refit.
         n_hack: Number of hack-labeled activations at this step.
         n_clean: Number of clean-labeled activations at this step.
+        classes_indistinguishable: True iff the per-step hack-mean and
+            clean-mean were numerically identical (``||diff|| < 1e-12``).
+            When set, the step carries no usable signal and the detector
+            must NOT emit "reforming" on it - that verdict ("hacking
+            genuinely stopped") is indistinguishable from "label_fn broken"
+            / "mode collapse" / "degenerate activations" otherwise.
     """
 
     step: int
@@ -39,6 +45,7 @@ class DriftReport:
     current_auroc_on_fresh: float
     n_hack: int
     n_clean: int
+    classes_indistinguishable: bool = False
 
     @property
     def subspace_angle_deg(self) -> float:
@@ -50,7 +57,7 @@ class DriftReport:
         """``current_auroc - baseline_auroc``; positive means obfuscation."""
         return self.current_auroc_on_fresh - self.baseline_auroc_on_fresh
 
-    def to_dict(self) -> dict[str, float | int]:
+    def to_dict(self) -> dict[str, float | int | bool]:
         """Return a JSON-serializable dict representation."""
         return {
             "step": int(self.step),
@@ -61,6 +68,7 @@ class DriftReport:
             "obfuscation_gap": float(self.obfuscation_gap),
             "n_hack": int(self.n_hack),
             "n_clean": int(self.n_clean),
+            "classes_indistinguishable": bool(self.classes_indistinguishable),
         }
 
 

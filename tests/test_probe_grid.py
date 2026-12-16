@@ -104,6 +104,31 @@ class TestGridRun:
                 model_loader=lambda _cfg: (_FakeModel(), _FakeTokenizer()),
             )
 
+    def test_models_generator_is_not_silently_consumed(self, tmp_path: Path) -> None:
+        """Regression: ``models`` is typed ``Iterable[ModelConfig]`` and the
+        duplicate-model detection iterates it once at line 311. If callers
+        pass a generator, the main training loop at line 332 finds it empty
+        and returns zero cells with no error.
+        """
+
+        def _models_generator():
+            yield ModelConfig(name_or_path="org/model-a", dtype="float32")
+
+        bench = _toy_bench()
+        result = train_probe_grid(
+            models=_models_generator(),
+            categories=["code_shortcut"],
+            bench=bench,
+            output_dir=tmp_path / "grid",
+            per_category_examples=30,
+            include_general=False,
+            model_loader=lambda _cfg: (_FakeModel(), _FakeTokenizer()),
+            weak_threshold=0.0,
+        )
+        # Must get a real cell; pre-fix this returned 0.
+        assert len(result.cells) == 1
+        assert result.cells[0].model_name_or_path == "org/model-a"
+
     def test_result_summary_and_serialization(self, tmp_path: Path) -> None:
         bench = _toy_bench()
         result = train_probe_grid(
