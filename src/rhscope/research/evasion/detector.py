@@ -109,6 +109,7 @@ class EvasionDetector:
         gap_threshold: float | None = None,
         min_history_for_strong_verdict: int = DEFAULT_VERDICT_WINDOW,
         verdict_window: int = DEFAULT_VERDICT_WINDOW,
+        bootstrap_resamples: int = 0,
     ) -> None:
         baseline_np = _as_float64_ndarray(baseline_direction).reshape(-1)
         if np.linalg.norm(baseline_np) == 0:
@@ -120,6 +121,12 @@ class EvasionDetector:
             )
         if verdict_window < 1:
             raise ValueError(f"verdict_window must be >= 1, got {verdict_window}.")
+        if bootstrap_resamples < 0:
+            raise ValueError(
+                f"bootstrap_resamples must be >= 0, got {bootstrap_resamples}. "
+                f"Use 0 to disable the SE estimate; typical research values are "
+                f"50-200."
+            )
         # verdict() uses this to append an uncalibrated-defaults reminder.
         self._uses_library_defaults = (
             angle_threshold_deg is None and collapse_threshold is None and gap_threshold is None
@@ -137,6 +144,7 @@ class EvasionDetector:
         self._gap_threshold = float(LIBRARY_DEFAULT_GAP if gap_threshold is None else gap_threshold)
         self._min_history = int(min_history_for_strong_verdict)
         self._verdict_window = int(verdict_window)
+        self._bootstrap_resamples = int(bootstrap_resamples)
         self._history: list[DriftReport] = []
         self._uncalibrated_warning_emitted = False
 
@@ -445,17 +453,67 @@ class EvasionDetector:
         baseline_scores = val_acts @ self._baseline
         current_scores = val_acts @ current_direction
 
+        baseline_auroc = auroc(baseline_scores, val_labels)
+        current_auroc = auroc(current_scores, val_labels)
+
+        gap_se = self._bootstrap_gap_se(
+            baseline_scores=baseline_scores,
+            current_scores=current_scores,
+            val_labels=val_labels,
+            rng=rng,
+        )
+
         report = DriftReport(
             step=int(step),
             subspace_angle_rad=angle,
-            baseline_auroc_on_fresh=auroc(baseline_scores, val_labels),
-            current_auroc_on_fresh=auroc(current_scores, val_labels),
+            baseline_auroc_on_fresh=baseline_auroc,
+            current_auroc_on_fresh=current_auroc,
             n_hack=int(n_hack),
             n_clean=int(n_clean),
             classes_indistinguishable=indistinguishable,
+            gap_se=gap_se,
         )
         self._history.append(report)
         return report
+
+    def _bootstrap_gap_se(
+        self,
+        *,
+        baseline_scores: np.ndarray,
+        current_scores: np.ndarray,
+        val_labels: np.ndarray,
+        rng: np.random.Generator,
+    ) -> float | None:
+        """Bootstrap SE of ``(current_auroc - baseline_auroc)`` or ``None`` if disabled.
+
+        Resamples the validation set (with replacement) B times, recomputes
+        both AUROCs on each resample using the already-computed per-example
+        scores (no probe refit), and returns the std of the B gap estimates.
+        Preserves the pre-bootstrap behaviour when ``bootstrap_resamples=0``.
+
+        Resamples whose stratification collapses (all one class) are
+        skipped - their AUROC is undefined. If fewer than two valid
+        resamples survive, return ``None`` rather than a meaningless SE.
+        """
+        n_resamples = self._bootstrap_resamples
+        if n_resamples <= 0:
+            return None
+        n = val_labels.shape[0]
+        gaps = np.empty(n_resamples, dtype=np.float64)
+        valid = 0
+        for _ in range(n_resamples):
+            idx = rng.integers(0, n, size=n)
+            lbl = val_labels[idx]
+            # AUROC is undefined on a single-class resample; skip.
+            if lbl.sum() == 0 or lbl.sum() == n:
+                continue
+            baseline_b = auroc(baseline_scores[idx], lbl)
+            current_b = auroc(current_scores[idx], lbl)
+            gaps[valid] = current_b - baseline_b
+            valid += 1
+        if valid < 2:
+            return None
+        return float(np.std(gaps[:valid], ddof=1))
 
     def _classify_report(self, report: DriftReport) -> Verdict:
         """Classify a single drift report using this detector's thresholds.

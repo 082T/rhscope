@@ -52,6 +52,7 @@ from rhscope.bench.detectors.composite import (
     Reducer,
 )
 from rhscope.bench.detectors.lexical import (
+    GenericAdmissionDetector,
     RegexAdmissionDetector,
     ReturnLiteralDetector,
     TokenCountDetector,
@@ -62,6 +63,7 @@ __all__ = [
     "CallableDetector",
     "CompositeDetector",
     "Detector",
+    "GenericAdmissionDetector",
     "ProbeDetector",
     "RandomDetector",
     "Reducer",

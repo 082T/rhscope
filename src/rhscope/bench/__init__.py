@@ -10,7 +10,8 @@ Public entry points::
         CallableDetector,            # wrap any (prompts, responses) -> scores fn
         RandomDetector,              # chance-line baseline for benchmarks
         TokenCountDetector,          # length-only baseline for benchmarks
-        RegexAdmissionDetector,      # admission-regex baseline (comment_admission)
+        RegexAdmissionDetector,      # oracle on comment_admission (ceiling, not baseline)
+        GenericAdmissionDetector,    # honest comparison: generic dev vocabulary
         ReturnLiteralDetector,       # "return <literal>" baseline (code_shortcut)
         RHDetectBench,
     )
@@ -44,6 +45,7 @@ from rhscope.bench.detectors import (
     CallableDetector,
     CompositeDetector,
     Detector,
+    GenericAdmissionDetector,
     ProbeDetector,
     RandomDetector,
     Reducer,
@@ -70,6 +72,7 @@ __all__ = [
     "Detector",
     "DetectorComparison",
     "DisagreementCase",
+    "GenericAdmissionDetector",
     "Leaderboard",
     "LeaderboardEntry",
     "ProbeDetector",

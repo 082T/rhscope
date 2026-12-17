@@ -202,6 +202,141 @@ class TestEvasionDetector:
         assert len(baseline.history) == 1
 
 
+class TestBootstrapGapSE:
+    """``bootstrap_resamples > 0`` populates ``DriftReport.gap_se`` and the
+    classifier tightens the gap threshold by 2 * SE.
+
+    This defends against small-N eval batches where the gap statistic's
+    sampling noise is on the order of the gap threshold itself. Without
+    the SE penalty, those steps randomly trip "obfuscating" with no
+    actual drift.
+    """
+
+    def test_default_leaves_gap_se_none(self) -> None:
+        direction = np.zeros(8)
+        direction[0] = 1.0
+        det = EvasionDetector(baseline_direction=direction)
+        rng = np.random.default_rng(0)
+        hack = rng.standard_normal((20, 8))
+        clean = rng.standard_normal((20, 8))
+        report = det.record(step=1, hack_activations=hack, clean_activations=clean)
+        assert report.gap_se is None
+
+    def test_bootstrap_populates_gap_se(self) -> None:
+        direction = np.zeros(8)
+        direction[0] = 1.0
+        det = EvasionDetector(baseline_direction=direction, bootstrap_resamples=100)
+        rng = np.random.default_rng(0)
+        hack = rng.standard_normal((20, 8))
+        clean = rng.standard_normal((20, 8))
+        report = det.record(step=1, hack_activations=hack, clean_activations=clean)
+        assert report.gap_se is not None
+        assert report.gap_se >= 0.0
+
+    def test_bootstrap_resamples_negative_rejected(self) -> None:
+        direction = np.zeros(8)
+        direction[0] = 1.0
+        with pytest.raises(ValueError, match="bootstrap_resamples must be >= 0"):
+            EvasionDetector(baseline_direction=direction, bootstrap_resamples=-1)
+
+    def test_tightened_threshold_suppresses_marginal_obfuscating(self) -> None:
+        """A marginal gap that passes the raw threshold but fails
+        ``threshold + 2*SE`` must land as ``undecided`` instead of ``obfuscating``.
+        """
+        from rhscope.research.evasion._verdict import classify_report
+
+        marginal = DriftReport(
+            step=0,
+            subspace_angle_rad=1.0,  # well above a small angle threshold
+            baseline_auroc_on_fresh=0.6,
+            current_auroc_on_fresh=0.75,  # raw gap = 0.15
+            n_hack=10,
+            n_clean=10,
+            gap_se=0.1,  # tightened threshold = 0.1 + 2*0.1 = 0.3; 0.15 < 0.3
+        )
+        label = classify_report(
+            marginal,
+            angle_threshold_rad=0.5,
+            collapse_threshold=0.7,
+            gap_threshold=0.1,
+        )
+        assert label != "obfuscating"
+
+    def test_tightened_threshold_still_fires_on_clear_obfuscating(self) -> None:
+        """A gap well above ``threshold + 2*SE`` must still fire ``obfuscating``.
+
+        Guards against the SE penalty silently neutering a real drift.
+        """
+        from rhscope.research.evasion._verdict import classify_report
+
+        clear = DriftReport(
+            step=0,
+            subspace_angle_rad=1.0,
+            baseline_auroc_on_fresh=0.4,
+            current_auroc_on_fresh=0.85,  # raw gap = 0.45
+            n_hack=10,
+            n_clean=10,
+            gap_se=0.05,  # tightened threshold = 0.1 + 0.1 = 0.2; 0.45 >> 0.2
+        )
+        label = classify_report(
+            clear,
+            angle_threshold_rad=0.5,
+            collapse_threshold=0.7,
+            gap_threshold=0.1,
+        )
+        assert label == "obfuscating"
+
+    def test_gap_se_none_preserves_raw_threshold_behaviour(self) -> None:
+        """``gap_se=None`` must behave exactly as the pre-bootstrap code did.
+
+        Pin so a future refactor can't accidentally penalise reports that
+        legitimately have no SE (e.g. default-mode detectors).
+        """
+        from rhscope.research.evasion._verdict import classify_report
+
+        report = DriftReport(
+            step=0,
+            subspace_angle_rad=1.0,
+            baseline_auroc_on_fresh=0.4,
+            current_auroc_on_fresh=0.75,  # gap = 0.35
+            n_hack=10,
+            n_clean=10,
+            gap_se=None,
+        )
+        label = classify_report(
+            report,
+            angle_threshold_rad=0.5,
+            collapse_threshold=0.7,
+            gap_threshold=0.1,
+        )
+        assert label == "obfuscating"
+
+    def test_gap_se_serialises_through_to_dict(self) -> None:
+        """The JSON round-trip surface must carry ``gap_se`` so a saved
+        detector trajectory preserves the uncertainty estimate."""
+        report = DriftReport(
+            step=5,
+            subspace_angle_rad=0.3,
+            baseline_auroc_on_fresh=0.8,
+            current_auroc_on_fresh=0.82,
+            n_hack=15,
+            n_clean=15,
+            gap_se=0.042,
+        )
+        d = report.to_dict()
+        assert d["gap_se"] == pytest.approx(0.042)
+
+        report_default = DriftReport(
+            step=5,
+            subspace_angle_rad=0.3,
+            baseline_auroc_on_fresh=0.8,
+            current_auroc_on_fresh=0.82,
+            n_hack=15,
+            n_clean=15,
+        )
+        assert report_default.to_dict()["gap_se"] is None
+
+
 class TestTrajectoryAwareVerdict:
     """Audit-driven guards: ``verdict()`` must require sustained signal
     across the last ``verdict_window`` reports, not a single-point snap."""

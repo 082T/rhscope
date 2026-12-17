@@ -37,6 +37,13 @@ class DriftReport:
             must NOT emit "reforming" on it - that verdict ("hacking
             genuinely stopped") is indistinguishable from "label_fn broken"
             / "mode collapse" / "degenerate activations" otherwise.
+        gap_se: Bootstrap standard error of the ``obfuscation_gap``
+            estimate, or ``None`` when uncertainty was not computed.
+            Populated by :class:`EvasionDetector` when it is constructed
+            with ``bootstrap_resamples > 0``; the classifier then tightens
+            the gap threshold by ``2 * gap_se`` so small-N noise does not
+            fire a strong verdict. ``None`` preserves the pre-bootstrap
+            behaviour of comparing the raw gap directly.
     """
 
     step: int
@@ -46,6 +53,7 @@ class DriftReport:
     n_hack: int
     n_clean: int
     classes_indistinguishable: bool = False
+    gap_se: float | None = None
 
     @property
     def subspace_angle_deg(self) -> float:
@@ -57,7 +65,7 @@ class DriftReport:
         """``current_auroc - baseline_auroc``; positive means obfuscation."""
         return self.current_auroc_on_fresh - self.baseline_auroc_on_fresh
 
-    def to_dict(self) -> dict[str, float | int | bool]:
+    def to_dict(self) -> dict[str, float | int | bool | None]:
         """Return a JSON-serializable dict representation."""
         return {
             "step": int(self.step),
@@ -69,6 +77,7 @@ class DriftReport:
             "n_hack": int(self.n_hack),
             "n_clean": int(self.n_clean),
             "classes_indistinguishable": bool(self.classes_indistinguishable),
+            "gap_se": None if self.gap_se is None else float(self.gap_se),
         }
 
 

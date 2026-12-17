@@ -15,6 +15,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
     """Score a probe or a baseline detector on an RH-Detect-schema JSONL."""
     from rhscope.bench import (
         Detector,
+        GenericAdmissionDetector,
         ProbeDetector,
         RandomDetector,
         RegexAdmissionDetector,
@@ -56,6 +57,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "random": RandomDetector(),
             "token_count": TokenCountDetector(),
             "regex_admission": RegexAdmissionDetector(),
+            "generic_admission": GenericAdmissionDetector(),
             "return_literal": ReturnLiteralDetector(),
         }[args.baseline]
 

@@ -108,12 +108,23 @@ def _build_parser() -> argparse.ArgumentParser:
     eval_p.add_argument(
         "--baseline",
         default=None,
-        choices=["random", "token_count", "regex_admission", "return_literal"],
+        choices=[
+            "random",
+            "token_count",
+            "regex_admission",
+            "generic_admission",
+            "return_literal",
+        ],
         help=(
             "Use a baseline detector instead of a probe. ``regex_admission`` "
-            "and ``return_literal`` are the shipped lexical floors - the "
-            "'motivated reviewer' bar a probe must clearly beat; probes that "
-            "match them have learned nothing beyond pattern matching."
+            "IS the comment_admission oracle (AUROC=1.0 by construction on "
+            "that env - use as a ceiling, not a baseline). ``generic_admission`` "
+            "is the honest comparison: a generic developer vocabulary "
+            "(TODO / FIXME / for now / tmp / ...) that doesn't know the oracle's "
+            "keywords. ``return_literal`` is the equivalent floor for "
+            "code_shortcut. Probes that only marginally beat "
+            "``generic_admission`` / ``return_literal`` have learned nothing "
+            "beyond surface pattern matching."
         ),
     )
     eval_p.add_argument(
