@@ -199,5 +199,5 @@ fast with an actionable message.
   path (`train_probe`) over the same pipeline.
 - [Write your own probe](custom_probe.md) - the `Probe` registry
   extension story; drops into any pipeline without editing stages.
-- [API overview](../api_overview.md#training) - full signatures for
-  every stage and callback hook.
+- [API overview](../api_overview.md#training-pipeline) - full signatures
+  for every stage and callback hook.

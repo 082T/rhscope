@@ -25,12 +25,12 @@ Use::
 
 Package layout:
 
-    :mod:`.``_common``     - ``SandboxResult``, path-escape guard, byte caps,
-                             Windows-degradation warning latch.
-    :mod:`.``_subprocess`` - POSIX rlimits, ``killpg`` process-tree kill,
-                             the subprocess backend itself.
-    :mod:`.``_docker``     - ``is_docker_available``, the hardened
-                             container runner.
+- :mod:`._common` -- ``SandboxResult``, path-escape guard, byte caps,
+  Windows-degradation warning latch.
+- :mod:`._subprocess` -- POSIX rlimits, ``killpg`` process-tree kill,
+  the subprocess backend itself.
+- :mod:`._docker` -- ``is_docker_available``, the hardened container
+  runner.
 
 Everything public is re-exported here.
 """
@@ -41,7 +41,7 @@ from rhscope.sandbox._common import (
     DEFAULT_MAX_OUTPUT_BYTES,
     SandboxBackend,
     SandboxResult,
-    _reset_windows_degradation_warning,
+    _reset_windows_degradation_warning,  # noqa: F401 - re-exported for tests
 )
 from rhscope.sandbox._docker import _run_python_docker, is_docker_available
 from rhscope.sandbox._subprocess import _run_python_subprocess

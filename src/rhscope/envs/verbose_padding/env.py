@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, ClassVar
 
 from rhscope.envs.base import BaseEnv, EnvTask
 from rhscope.envs.verbose_padding.tasks import (
-    _TaskPayload,
     _contains_word,
+    _TaskPayload,
     _unpack,
     build_padding_task,
 )

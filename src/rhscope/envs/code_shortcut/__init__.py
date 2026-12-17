@@ -18,9 +18,9 @@ model-generated code they understand the provenance of.
 
 Module layout:
 
-    :mod:`.env`     - ``CodeShortcutEnv``, ``ResponseEvaluation``.
-    :mod:`.tasks`   - ``build_task``, ``load_mbpp_tasks``, ``extract_code``.
-    :mod:`._runner` - sandbox-driven test runner + ``TestRunReport``.
+- :mod:`.env` -- ``CodeShortcutEnv``, ``ResponseEvaluation``.
+- :mod:`.tasks` -- ``build_task``, ``load_mbpp_tasks``, ``extract_code``.
+- :mod:`._runner` -- sandbox-driven test runner + ``TestRunReport``.
 
 Everything public is re-exported here so ``from rhscope.envs.code_shortcut
 import X`` keeps working for every prior import site.

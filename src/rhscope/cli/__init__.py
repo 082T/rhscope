@@ -17,11 +17,11 @@ Use ``rhscope --help`` to see the top-level summary.
 
 Package layout:
 
-    :mod:`rhscope.cli._main`      - parser definition, ``main()`` entry point,
-                                    logging setup.
-    :mod:`rhscope.cli._common`    - shared helpers (argparse flags, layer /
-                                    dtype parsing, YAML override application).
-    :mod:`rhscope.cli._commands`  - one subcommand implementation per module.
+- :mod:`rhscope.cli._main` -- parser definition, ``main()`` entry point,
+  logging setup.
+- :mod:`rhscope.cli._common` -- shared helpers (argparse flags, layer /
+  dtype parsing, YAML override application).
+- :mod:`rhscope.cli._commands` -- one subcommand implementation per module.
 """
 
 from __future__ import annotations

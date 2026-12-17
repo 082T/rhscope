@@ -238,4 +238,3 @@ class DoMProbe(Probe):
     def _construct(cls, metadata: ProbeMetadata) -> DoMProbe:
         whiten = bool(metadata.extra.get("whiten", False))
         return cls(metadata=metadata, whiten=whiten)
-

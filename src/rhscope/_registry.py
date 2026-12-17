@@ -78,13 +78,9 @@ class Registry(Generic[T]):
         # for the fuzzy step and map the hit back to the original key
         # spelling.
         lower_map = {k.lower(): k for k in known}
-        lower_hit = difflib.get_close_matches(
-            key.lower(), list(lower_map), n=1, cutoff=0.6
-        )
+        lower_hit = difflib.get_close_matches(key.lower(), list(lower_map), n=1, cutoff=0.6)
         hint = f" Did you mean {lower_map[lower_hit[0]]!r}?" if lower_hit else ""
-        raise ValueError(
-            f"Unknown {self._label} {key!r}. Known: {known!r}.{hint}"
-        )
+        raise ValueError(f"Unknown {self._label} {key!r}. Known: {known!r}.{hint}")
 
     def names(self) -> list[str]:
         """Return the sorted list of currently-registered keys."""

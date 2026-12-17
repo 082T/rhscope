@@ -118,9 +118,7 @@ def _apply_lora(model: Any, config: LoRAConfig) -> Any:
             "adapter(s) with ``model.merge_and_unload()`` first, or "
             "set config.lora.enabled=False to train the adapter in place."
         )
-    if getattr(model, "is_loaded_in_4bit", False) or getattr(
-        model, "is_loaded_in_8bit", False
-    ):
+    if getattr(model, "is_loaded_in_4bit", False) or getattr(model, "is_loaded_in_8bit", False):
         model = peft.prepare_model_for_kbit_training(model)
     lora_config = peft.LoraConfig(
         r=config.r,
@@ -196,15 +194,13 @@ def run_grpo_recipe(
     logger.info("Loading base model %s", config.model.name_or_path)
     if (model is None) ^ (tokenizer is None):
         raise ValueError(
-            "run_grpo_recipe: ``model`` and ``tokenizer`` must be supplied "
-            "together; got only one."
+            "run_grpo_recipe: ``model`` and ``tokenizer`` must be supplied together; got only one."
         )
     if model is None:
         model, tokenizer = load_base_model(config.model)
     else:
         logger.info(
-            "Using caller-supplied model + tokenizer; config.model is "
-            "metadata-only on this run."
+            "Using caller-supplied model + tokenizer; config.model is metadata-only on this run."
         )
     if config.lora.enabled:
         logger.info(

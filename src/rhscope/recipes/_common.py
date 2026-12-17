@@ -87,8 +87,7 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
 
         if not torch.cuda.is_available():
             raise RuntimeError(
-                "load_in_4bit / load_in_8bit require a CUDA GPU; "
-                "bitsandbytes has no CPU-only path."
+                "load_in_4bit / load_in_8bit require a CUDA GPU; bitsandbytes has no CPU-only path."
             )
         try:
             from transformers import BitsAndBytesConfig

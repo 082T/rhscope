@@ -22,9 +22,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-import torch
-
 from rhscope.activations import PoolingStrategy
+
 # Re-exported for backward compatibility.
 from rhscope.loaders import load_model_for_probing
 from rhscope.training.data import HackExample
@@ -174,5 +173,3 @@ def train_probe(
         eval_examples=eval_examples,
         cfg=cfg,
     )
-
-

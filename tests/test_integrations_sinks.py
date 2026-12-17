@@ -40,9 +40,7 @@ class TestStdoutSink:
         assert "loss=0.1000" in captured.out
         assert "score=0.9000" in captured.out
 
-    def test_survives_root_logger_warning_level(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_survives_root_logger_warning_level(self, capsys: pytest.CaptureFixture[str]) -> None:
         """At the CLI's default log level, the sink must still produce output."""
         logging.getLogger().setLevel(logging.WARNING)
         logging.getLogger("rhscope.integrations.sinks").setLevel(logging.WARNING)

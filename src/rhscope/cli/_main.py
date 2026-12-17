@@ -13,11 +13,9 @@ from pathlib import Path
 
 import yaml
 
-from rhscope import __version__
-
 # Import so Probe subclasses register before argparse freezes --probe-type choices.
 import rhscope.probes  # noqa: F401 - registration side-effect
-from rhscope.probes.base import Probe
+from rhscope import __version__
 from rhscope.cli._commands import (
     cmd_benchmark_grid,
     cmd_curate,
@@ -31,6 +29,7 @@ from rhscope.cli._commands import (
     cmd_train_probe,
 )
 from rhscope.cli._common import add_common_flags
+from rhscope.probes.base import Probe
 
 logger = logging.getLogger("rhscope.cli")
 
@@ -273,9 +272,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--sort-by", default="pooled_auroc", help="BenchResult field to sort by."
     )
 
-    info_p = sub.add_parser(
-        "info", help="Inspect a probe's metadata without loading its weights."
-    )
+    info_p = sub.add_parser("info", help="Inspect a probe's metadata without loading its weights.")
     info_p.add_argument("probe", help="Local probe stem or Hugging Face Hub repo ID.")
     info_p.add_argument(
         "--revision", default=None, help="Optional Hub revision for reproducibility."

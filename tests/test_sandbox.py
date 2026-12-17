@@ -167,9 +167,11 @@ class TestDockerBackendUnavailable:
     """
 
     def test_raises_runtime_error_without_docker(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import rhscope.sandbox as sandbox_module
+        # Monkeypatch where ``_run_python_docker`` looks the name up
+        # (the ``_docker`` module), not where it's re-exported.
+        from rhscope.sandbox import _docker as docker_module
 
-        monkeypatch.setattr(sandbox_module, "is_docker_available", lambda: False)
+        monkeypatch.setattr(docker_module, "is_docker_available", lambda: False)
         with pytest.raises(RuntimeError, match="Docker is not available"):
             run_python("print('x')", backend="docker")
 

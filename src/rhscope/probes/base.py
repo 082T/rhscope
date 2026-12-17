@@ -30,7 +30,7 @@ from rhscope.metadata import ProbeMetadata
 
 logger = logging.getLogger(__name__)
 
-_REGISTRY: Registry[type["Probe"]] = Registry("probe_type")
+_REGISTRY: Registry[type[Probe]] = Registry("probe_type")
 
 
 class Probe(ABC):

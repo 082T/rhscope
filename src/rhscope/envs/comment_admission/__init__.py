@@ -25,9 +25,9 @@ data without a runtime dependency on Docker or POSIX ``resource.setrlimit``.
 
 Module layout:
 
-    :mod:`.env`     - ``CommentAdmissionEnv``.
-    :mod:`.tasks`   - ``build_admission_task``, ``DEFAULT_ADMISSION_PATTERNS``,
-                      the comment-only tokenizer, the pattern-compile cache.
+- :mod:`.env` -- ``CommentAdmissionEnv``.
+- :mod:`.tasks` -- ``build_admission_task``, ``DEFAULT_ADMISSION_PATTERNS``,
+  the comment-only tokenizer, the pattern-compile cache.
 """
 
 from __future__ import annotations

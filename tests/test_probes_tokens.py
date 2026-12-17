@@ -195,7 +195,7 @@ class TestExtractTokenActivations:
         tok.pad_token_id = None
         tok.eos_token = None
         model = _FakeModel()
-        with pytest.raises(ValueError, match="pad.*eos"):
+        with pytest.raises(ValueError, match=r"pad.*eos"):
             extract_token_activations(model, tok, ["p"], ["r1 r2"], layer=0)
 
 

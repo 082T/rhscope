@@ -10,6 +10,7 @@ the sibling :mod:`rhscope.sandbox._docker` backend for untrusted code.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import os
@@ -119,26 +120,18 @@ def _drain_with_cap(
             # stream closed under us (common on kill); treat as EOF.
             pass
 
-    out_thread = threading.Thread(
-        target=_reader, args=(proc.stdout, out_buf, "out"), daemon=True
-    )
-    err_thread = threading.Thread(
-        target=_reader, args=(proc.stderr, err_buf, "err"), daemon=True
-    )
+    out_thread = threading.Thread(target=_reader, args=(proc.stdout, out_buf, "out"), daemon=True)
+    err_thread = threading.Thread(target=_reader, args=(proc.stderr, err_buf, "err"), daemon=True)
     out_thread.start()
     err_thread.start()
 
     # Close stdin after write so the child sees EOF.
     if stdin_bytes is not None and proc.stdin is not None:
-        try:
+        with contextlib.suppress(BrokenPipeError, OSError):
             proc.stdin.write(stdin_bytes)
-        except (BrokenPipeError, OSError):
-            pass
     if proc.stdin is not None:
-        try:
+        with contextlib.suppress(OSError):
             proc.stdin.close()
-        except OSError:
-            pass
 
     try:
         proc.wait(timeout=timeout)
@@ -169,8 +162,6 @@ def _terminate_subprocess_tree(proc: subprocess.Popen[bytes]) -> None:
     the direct child; Windows job-object cleanup of grandchildren is out
     of scope here.
     """
-    import contextlib
-
     if _POSIX:  # pragma: no cover - POSIX-only path
         try:
             # os.killpg and signal.SIGKILL are POSIX-only; the ``_POSIX``

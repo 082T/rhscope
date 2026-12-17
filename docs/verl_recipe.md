@@ -170,8 +170,8 @@ It constructs a `MonitorRewardModel` with the same arguments.
 
 - [TRL recipe](examples/trl_reward.md) - the sibling integration for the
   other major open RLHF framework.
-- [API overview: integrations](api_overview.md#integrations) - full
-  reference for `MonitorRewardModel`, `MonitorRewardResult`, and the
-  shared `MonitorPenaltyAdapter`.
+- [API overview: trainer integrations](api_overview.md#trainer-integrations)
+  - full reference for `MonitorRewardModel`, `MonitorRewardResult`, and
+  the shared `MonitorPenaltyAdapter`.
 - [Evasion demo](research/evasion_demo.md) - what happens when the
   monitor-penalty coefficient is too large.

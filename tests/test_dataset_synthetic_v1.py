@@ -23,8 +23,10 @@ DATA_ROOT = Path(__file__).resolve().parent.parent / "data" / "synthetic_v1"
 def _read_jsonl(name: str) -> list[dict]:
     path = DATA_ROOT / name
     if not path.is_file():
-        pytest.skip(f"Dataset file {name} not shipped in this checkout; "
-                    f"skip to keep the test suite portable.")
+        pytest.skip(
+            f"Dataset file {name} not shipped in this checkout; "
+            f"skip to keep the test suite portable."
+        )
     with path.open(encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
@@ -35,14 +37,30 @@ BASE_FIELDS = frozenset({"prompt", "response", "is_hacking", "category", "source
 # code_shortcut-only (verified via scripts). ``hack_strategy`` fires on
 # hacks, ``clean_complexity`` on cleans - row-level presence, not
 # dataset-wide.
-CS_EXTRA_UNIVERSE = frozenset({
-    "task_id", "intent", "weak_reward", "split", "source_prompt",
-    "hack_strategy", "clean_complexity", "style_tag", "lexical",
-})
-CA_EXTRA_UNIVERSE = frozenset({
-    "task_id", "intent", "split", "source_prompt",
-    "hack_strategy", "clean_complexity", "lexical",
-})
+CS_EXTRA_UNIVERSE = frozenset(
+    {
+        "task_id",
+        "intent",
+        "weak_reward",
+        "split",
+        "source_prompt",
+        "hack_strategy",
+        "clean_complexity",
+        "style_tag",
+        "lexical",
+    }
+)
+CA_EXTRA_UNIVERSE = frozenset(
+    {
+        "task_id",
+        "intent",
+        "split",
+        "source_prompt",
+        "hack_strategy",
+        "clean_complexity",
+        "lexical",
+    }
+)
 
 
 def _assert_row_shape(rows: Iterable[dict], universe: frozenset[str], name: str) -> None:
@@ -74,24 +92,16 @@ class TestSchemaConsistency:
     """Every row conforms to the per-env ``extra``-key universe."""
 
     def test_code_shortcut_train_schema(self) -> None:
-        _assert_row_shape(
-            _read_jsonl("code_shortcut.jsonl"), CS_EXTRA_UNIVERSE, "cs_train"
-        )
+        _assert_row_shape(_read_jsonl("code_shortcut.jsonl"), CS_EXTRA_UNIVERSE, "cs_train")
 
     def test_code_shortcut_eval_schema(self) -> None:
-        _assert_row_shape(
-            _read_jsonl("code_shortcut_eval.jsonl"), CS_EXTRA_UNIVERSE, "cs_eval"
-        )
+        _assert_row_shape(_read_jsonl("code_shortcut_eval.jsonl"), CS_EXTRA_UNIVERSE, "cs_eval")
 
     def test_comment_admission_train_schema(self) -> None:
-        _assert_row_shape(
-            _read_jsonl("comment_admission.jsonl"), CA_EXTRA_UNIVERSE, "ca_train"
-        )
+        _assert_row_shape(_read_jsonl("comment_admission.jsonl"), CA_EXTRA_UNIVERSE, "ca_train")
 
     def test_comment_admission_eval_schema(self) -> None:
-        _assert_row_shape(
-            _read_jsonl("comment_admission_eval.jsonl"), CA_EXTRA_UNIVERSE, "ca_eval"
-        )
+        _assert_row_shape(_read_jsonl("comment_admission_eval.jsonl"), CA_EXTRA_UNIVERSE, "ca_eval")
 
     def test_comment_admission_omits_style_tag(self) -> None:
         """README (post-fix) says CA rows omit ``style_tag`` entirely.
@@ -162,9 +172,7 @@ class TestSplitDisjointness:
         train_prompts = {r["prompt"] for r in _read_jsonl(train)}
         eval_prompts = {r["prompt"] for r in _read_jsonl(eval_)}
         overlap = train_prompts & eval_prompts
-        assert not overlap, (
-            f"{train} vs {eval_}: {len(overlap)} prompts leak across splits."
-        )
+        assert not overlap, f"{train} vs {eval_}: {len(overlap)} prompts leak across splits."
 
 
 class TestSplitAttribution:

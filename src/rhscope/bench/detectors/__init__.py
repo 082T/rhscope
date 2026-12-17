@@ -30,17 +30,17 @@ Probe wins over them are the honest signal.
 **Writing your own detector** - subclass :class:`Detector` (one short
 class, one ``score_batch`` method) and you can drop it into
 :class:`CompositeDetector`, :func:`bench.evaluate`, and the leaderboard.
-See :mod:`.base` for the minimal shape and :mod:`.lexical` for stateful
-regex examples.
+See :mod:`rhscope.bench.detectors.base` for the minimal shape and
+:mod:`rhscope.bench.detectors.lexical` for stateful regex examples.
 
 Module layout:
 
-    :mod:`.base`       - ``Detector`` ABC + ``RandomDetector``.
-    :mod:`.lexical`    - ``TokenCountDetector``, ``RegexAdmissionDetector``,
-                         ``ReturnLiteralDetector``.
-    :mod:`.probe`      - ``ProbeDetector``.
-    :mod:`.composite`  - ``CompositeDetector`` (ensemble), ``CallableDetector``
-                         (ad-hoc adapter), ``Reducer`` literal.
+- :mod:`rhscope.bench.detectors.base` -- ``Detector`` ABC + ``RandomDetector``.
+- :mod:`.lexical` -- ``TokenCountDetector``, ``RegexAdmissionDetector``,
+  ``ReturnLiteralDetector``.
+- :mod:`.probe` -- ``ProbeDetector``.
+- :mod:`.composite` -- ``CompositeDetector`` (ensemble),
+  ``CallableDetector`` (ad-hoc adapter), ``Reducer`` literal.
 """
 
 from __future__ import annotations

@@ -215,7 +215,7 @@ class TestDispatch:
         bad_tok = MagicMock(name="tokenizer")
         bad_tok.pad_token_id = None
         bad_tok.eos_token_id = None
-        with pytest.raises(ValueError, match="pad_token_id.*eos_token_id"):
+        with pytest.raises(ValueError, match=r"pad_token_id.*eos_token_id"):
             EvasionCallback(
                 detector=detector,
                 tokenizer=bad_tok,
@@ -224,9 +224,7 @@ class TestDispatch:
                 snapshot_steps=[5],
             )
 
-    def test_failed_snapshot_allows_retry(
-        self, detector, tokenizer_stub, model_stub
-    ) -> None:
+    def test_failed_snapshot_allows_retry(self, detector, tokenizer_stub, model_stub) -> None:
         """Regression: ``_seen_steps.add`` previously ran BEFORE
         ``_snapshot``, so any transient failure (CUDA OOM, label_fn
         exception, I/O hiccup) left the step permanently marked and the
@@ -242,9 +240,11 @@ class TestDispatch:
         )
         args, kwargs = _trainer_kwargs(model_stub, step=5)
         # First call: _snapshot raises - step must NOT be marked seen.
-        with patch.object(cb, "_snapshot", side_effect=RuntimeError("transient")):
-            with pytest.raises(RuntimeError, match="transient"):
-                cb.on_step_end(*args, **kwargs)
+        with (
+            patch.object(cb, "_snapshot", side_effect=RuntimeError("transient")),
+            pytest.raises(RuntimeError, match="transient"),
+        ):
+            cb.on_step_end(*args, **kwargs)
         assert 5 not in cb._seen_steps, (
             "A failed snapshot must not mark the step as seen, otherwise "
             "the retry at the same step is silently skipped."

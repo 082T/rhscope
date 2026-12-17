@@ -31,7 +31,7 @@ from rhscope._registry import Registry
 if TYPE_CHECKING:
     from rhscope.recipes.config import EnvConfig
 
-_ENV_REGISTRY: Registry[type["BaseEnv"]] = Registry("env name")
+_ENV_REGISTRY: Registry[type[BaseEnv]] = Registry("env name")
 
 
 class EnvTaskSchemaError(ValueError):

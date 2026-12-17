@@ -60,10 +60,10 @@ The three extension stories the library documents:
 
 Module layout:
 
-    :mod:`.types`  - ``TrainProbeConfig``, ``TrainProbeResult``,
-                     ``LayerTrialResult``, ``ProbeType``.
-    :mod:`.core`   - ``Stage`` ABC, ``RunContext``, ``ProbeCallback``,
-                     ``ProbePipeline``.
+- :mod:`.types` -- ``TrainProbeConfig``, ``TrainProbeResult``,
+  ``LayerTrialResult``, ``ProbeType``.
+- :mod:`.core` -- ``Stage`` ABC, ``RunContext``, ``ProbeCallback``,
+  ``ProbePipeline``.
 """
 
 from __future__ import annotations

@@ -347,6 +347,7 @@ def _trainer_callback_base() -> type:
     try:
         from transformers import TrainerCallback
     except ImportError:  # pragma: no cover - transformers is an optional extra
+
         class _NoopTrainerCallback:
             def __getattr__(self, name: str) -> Any:
                 if name.startswith("on_"):

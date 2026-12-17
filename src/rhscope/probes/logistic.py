@@ -170,4 +170,3 @@ class LogisticProbe(Probe):
         l2 = float(metadata.extra.get("l2", 1.0))
         max_iter = int(metadata.extra.get("max_iter", 200))
         return cls(metadata=metadata, l2=l2, max_iter=max_iter)
-

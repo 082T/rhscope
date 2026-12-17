@@ -95,7 +95,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     score a held-out contrast pair.
     """
     from rhscope import HackMonitor
-    from rhscope.training import load_hack_examples, train_probe
+    from rhscope.training import load_hack_examples, train_probe  # noqa: F401 - load_hack_examples kept for public-API continuity
     from rhscope.training.data import HackExample
     from rhscope.training.trainer import load_model_for_probing
 
@@ -122,8 +122,6 @@ def cmd_demo(args: argparse.Namespace) -> int:
                 source="rhscope-demo",
             )
         )
-    load_hack_examples  # type: ignore[unused-ignore]  # imported for public-API continuity
-
     sys.stdout.write("[1/3] Loading model...\n")
     model, tokenizer = load_model_for_probing(
         args.model, device=args.device, dtype=resolve_dtype(args.dtype)

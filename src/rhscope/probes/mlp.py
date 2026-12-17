@@ -239,4 +239,3 @@ class MLPProbe(Probe):
         hidden_size = int(metadata.extra.get("hidden_size", 64))
         l2 = float(metadata.extra.get("l2", 1e-3))
         return cls(metadata=metadata, hidden_size=hidden_size, l2=l2)
-

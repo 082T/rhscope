@@ -117,8 +117,7 @@ class ModelConfig(_StrictModel):
     def _only_one_quantization(self) -> ModelConfig:
         if self.load_in_4bit and self.load_in_8bit:
             raise ValueError(
-                "ModelConfig: load_in_4bit and load_in_8bit are mutually "
-                "exclusive; pick one."
+                "ModelConfig: load_in_4bit and load_in_8bit are mutually exclusive; pick one."
             )
         return self
 

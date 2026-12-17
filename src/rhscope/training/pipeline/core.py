@@ -262,9 +262,7 @@ class ProbePipeline:
             SplitData,
         )
 
-        return cls(
-            [SplitData(), LayerPlan(), ExtractActs(), FitLayers(), ScoreEval(), Finalize()]
-        )
+        return cls([SplitData(), LayerPlan(), ExtractActs(), FitLayers(), ScoreEval(), Finalize()])
 
     @property
     def stages(self) -> tuple[Stage, ...]:

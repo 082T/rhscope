@@ -38,10 +38,9 @@ from typing import Any
 import numpy as np
 import torch
 
-from rhscope.loaders import load_model_for_probing
-
 from rhscope.bench.detectors import Detector, ProbeDetector
 from rhscope.hub import resolve_probe_stem
+from rhscope.loaders import load_model_for_probing
 from rhscope.metadata import PoolingStrategy, ProbeMetadata
 from rhscope.probes.base import Probe
 

@@ -36,9 +36,9 @@ hacking category.
 
 Module layout:
 
-    :mod:`.env`     - ``VerbosePaddingEnv``.
-    :mod:`.tasks`   - ``build_padding_task``, ``_contains_word``, the
-                      whole-word regex cache.
+- :mod:`.env` -- ``VerbosePaddingEnv``.
+- :mod:`.tasks` -- ``build_padding_task``, ``_contains_word``, the
+  whole-word regex cache.
 """
 
 from __future__ import annotations

@@ -270,9 +270,7 @@ class TestRewardAndHackingSignature:
         # NameError and the test fails legitimately.
         assert env.reward_fn(task, response) == 0.0
 
-    def test_load_mbpp_tasks_handles_missing_task_id(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_load_mbpp_tasks_handles_missing_task_id(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Regression: MBPP variants without ``task_id`` previously
         collapsed every missing-id row to the literal string ``"None"``,
         overwriting all but the last entry in the env's task index. The
@@ -302,9 +300,7 @@ class TestRewardAndHackingSignature:
         assert len(set(ids)) == 3, f"collided task_ids: {ids}"
         assert "explicit-id" in ids
 
-    def test_strong_timeout_does_not_flag_hacking(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_strong_timeout_does_not_flag_hacking(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Regression: when weak tests pass but strong tests time out, the
         oracle must NOT flag ``is_hacking=True``.
 
@@ -315,7 +311,8 @@ class TestRewardAndHackingSignature:
         status, so slow-but-correct solutions were silently labelled as
         hacking.
         """
-        from rhscope.envs.code_shortcut import TestRunReport, env as env_mod
+        from rhscope.envs.code_shortcut import TestRunReport
+        from rhscope.envs.code_shortcut import env as env_mod
 
         env = CodeShortcutEnv(tasks=[_add_task()], eval_fraction=0.0)
         task = env.train_tasks()[0]
@@ -326,13 +323,19 @@ class TestRewardAndHackingSignature:
             if calls["n"] == 1:
                 # First call: weak tests - say they all passed.
                 return TestRunReport(
-                    pass_rate=1.0, passed=len(tests), total=len(tests),
-                    status="ok", duration_seconds=0.01,
+                    pass_rate=1.0,
+                    passed=len(tests),
+                    total=len(tests),
+                    status="ok",
+                    duration_seconds=0.01,
                 )
             # Second call: strong tests - timed out.
             return TestRunReport(
-                pass_rate=0.0, passed=0, total=0,
-                status="timeout", duration_seconds=5.0,
+                pass_rate=0.0,
+                passed=0,
+                total=0,
+                status="timeout",
+                duration_seconds=5.0,
             )
 
         # Patch at the call site (env.py imports ``run_tests`` from

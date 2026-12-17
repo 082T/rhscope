@@ -21,9 +21,9 @@ model and examples are shared across many categories.
 
 Module layout:
 
-    :mod:`.cache`    - ``ActivationCache`` + model / tokenizer fingerprints,
-                       ``PoolingStrategy`` literal.
-    :mod:`.extract`  - ``extract_activations`` + ``_pool`` helper.
+- :mod:`.cache` -- ``ActivationCache`` + model / tokenizer fingerprints,
+  ``PoolingStrategy`` literal.
+- :mod:`.extract` -- ``extract_activations`` + ``_pool`` helper.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from rhscope.activations.cache import (
     compute_tokenizer_fingerprint,
     compute_weight_fingerprint,
 )
-from rhscope.activations.extract import _pool, extract_activations
+from rhscope.activations.extract import _pool, extract_activations  # noqa: F401 - _pool re-exported for test access
 
 __all__ = [
     "ActivationCache",

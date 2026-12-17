@@ -33,9 +33,7 @@ logger = logging.getLogger(__name__)
 # first-insert from racing. Distinct tokenizers get distinct locks and never
 # contend; a single-threaded caller pays only an uncontended acquire/release
 # (ns-scale against ms forward passes).
-_TOKENIZER_LOCKS: "weakref.WeakKeyDictionary[Any, threading.Lock]" = (
-    weakref.WeakKeyDictionary()
-)
+_TOKENIZER_LOCKS: weakref.WeakKeyDictionary[Any, threading.Lock] = weakref.WeakKeyDictionary()
 _LOCKS_GUARD = threading.Lock()
 
 
@@ -75,9 +73,7 @@ def _pool(
         # Padding-side-agnostic: index of the rightmost ``1`` in each row.
         # ``sum(dim=1) - 1`` would point into the pad prefix under left-padding;
         # ``(mask * position).argmax(dim=1)`` returns the last True position regardless.
-        positions = torch.arange(
-            attention_mask.shape[1], device=attention_mask.device
-        ).unsqueeze(0)
+        positions = torch.arange(attention_mask.shape[1], device=attention_mask.device).unsqueeze(0)
         masked_positions = positions * attention_mask
         last_token_idx = masked_positions.argmax(dim=1)
         batch_idx = torch.arange(hidden.shape[0], device=hidden.device)

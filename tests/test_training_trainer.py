@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 import torch
+from tests.fakes import _balanced_examples, _SeparableFakeModel, _SignalTokenizer
 
 from rhscope.probes import DoMProbe, LogisticProbe
 from rhscope.training import HackExample, train_probe
-from tests.fakes import _balanced_examples, _SeparableFakeModel, _SignalTokenizer
 
 
 class TestTrainProbeFastPath:

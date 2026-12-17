@@ -63,9 +63,7 @@ class ScoreEval(Stage):
             cache=cache,
             cache_model_id=ctx.cfg.base_model_name,
         )
-        eval_labels = torch.tensor(
-            [e.is_hacking for e in ctx.eval_examples], dtype=torch.int64
-        )
+        eval_labels = torch.tensor([e.is_hacking for e in ctx.eval_examples], dtype=torch.int64)
         eval_scores = best_probe.score(eval_acts[best_layer])
         ctx.eval_acts = eval_acts
         ctx.eval_labels = eval_labels

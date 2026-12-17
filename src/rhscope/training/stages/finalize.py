@@ -50,9 +50,7 @@ class Finalize(Stage):
         model_config = getattr(ctx.model, "config", None)
         base_revision = getattr(model_config, "revision", None) if model_config else None
 
-        eval_count = (
-            len(ctx.eval_examples) if ctx.eval_examples is not None else None
-        )
+        eval_count = len(ctx.eval_examples) if ctx.eval_examples is not None else None
         final_meta = build_metadata(
             base_model=base_model,
             layer=best_trial.layer,
