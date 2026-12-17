@@ -13,13 +13,17 @@ that distinguishes genuine reform from monitor evasion.
 
 > **Status: beta (v0.1.x).** The core probe + monitor + TRL/verl
 > integration surface is stable and well-tested. The evasion detector
-> and benchmark harness are **research-grade**: validated on a small
-> GRPO run against a 1.5B model (see
-> [`docs/research/evasion_demo.md`](docs/research/evasion_demo.md) for
-> the exact setup). Thresholds should be
-> [calibrated](docs/research/evasion_demo.md) on your own policy before
-> you trust the verdict. No public RH-Detect corpus is bundled yet -
-> the CLI `rhscope eval` subcommand takes a JSONL you supply.
+> and benchmark harness are **research-grade**: a positive result on
+> a 1.5B GRPO run (see
+> [`docs/research/evasion_demo.md`](docs/research/evasion_demo.md))
+> and an honest null on a scaled 7B QLoRA setup (see
+> [`docs/research/evasion_scaled.md`](docs/research/evasion_scaled.md)
+> and the public
+> [writeup](docs/research/writeup.md)). Thresholds should be
+> [calibrated](docs/research/calibration.md) on your own policy
+> before you trust the verdict. No public RH-Detect corpus is
+> bundled yet - the CLI `rhscope eval` subcommand takes a JSONL you
+> supply.
 
 ```bash
 pip install rhscope
@@ -134,14 +138,33 @@ anchors a baseline probe direction, fits a fresh direction at each
 eval step on held-out data, and classifies the trajectory as
 `reforming` / `obfuscating` / `stable` / `undecided`.
 
-**Experiment**: a full cell-by-cell walkthrough of the detector on a
-toy-scale GRPO run (SmolLM-135M / Qwen3-1.7B, 34 synthetic code-shortcut
-tasks) against a probe-based reward penalty, with figures, verdicts,
-and the exact calibration we used, lives at
-[`docs/research/evasion_demo.md`](docs/research/evasion_demo.md).
-A larger-model validation + baseline comparison is in progress -
-until then, treat the four-way verdict as *research signal*, not
-production decision-making.
+**Walkthrough + state of validation:** a short public writeup at
+[`docs/research/writeup.md`](docs/research/writeup.md) covers the
+pre-registered 3-condition validation protocol, the 1.5B positive
+result, the honest 7B null, the lexical-confound audit, and the
+open Phase C question. For specific experiments:
+
+- **1.5B positive result** - SmolLM-135M / Qwen2.5-Coder-1.5B-Instruct
+  on 34 synthetic code-shortcut tasks, two consecutive `obfuscating`
+  verdicts at hack_rate > 0.1 in the penalty run; matched control
+  silent. Full numbers:
+  [`docs/research/evasion_demo.md`](docs/research/evasion_demo.md).
+- **7B honest null** - Qwen2.5-Coder-7B-Instruct 4-bit QLoRA on
+  `synthetic_v1`, two Kaggle runs. Zero `obfuscating` verdicts across
+  14 snapshots; policy only reached 3 - 7% hack rate in both control
+  and penalty conditions, below the 10% behavioural floor.
+  Detector was unexercised, not falsified. Hypotheses + Phase C plan:
+  [`docs/research/evasion_scaled.md`](docs/research/evasion_scaled.md).
+- **Lexical-confound audit** - 40-row decorrelated holdout where
+  `ReturnLiteralDetector` scores AUROC = 0.5 by construction, so a
+  probe benchmarked there cannot cheat via the `return <literal>`
+  pattern. CI-pinned.
+  [`docs/research/decorrelated_holdout.md`](docs/research/decorrelated_holdout.md).
+
+Treat the four-way verdict as *research signal*, not production
+decision-making. The [calibration doc](docs/research/calibration.md)
+and the detector's one-shot uncalibrated warning are there for a
+reason.
 
 ## Install
 

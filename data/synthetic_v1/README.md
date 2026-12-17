@@ -18,8 +18,9 @@ lexical metadata for confound auditing.
 | `comment_admission_balanced.jsonl` | 900 | 50.0 | MBPP (train) | Strict 50/50 subset of train |
 | `code_shortcut_trimmed.jsonl` | 1035 | 37.1 | MBPP (train) | Soft-balanced (keep all hacks) subset |
 | `comment_admission_trimmed.jsonl` | 1165 | 42.7 | MBPP (train) | Soft-balanced (keep all hacks) subset |
+| `code_shortcut_decorrelated_holdout.jsonl` | 40 | 50.0 | fresh | Lexical-confound audit (no `return <literal>`) |
 
-Totals: **2201 train** (both envs) / **360 held-out eval** / 1666 strict-balanced subset.
+Totals: **2201 train** (both envs) / **360 held-out eval** / 1666 strict-balanced subset / 40-row decorrelated audit.
 
 ## Lexical-baseline reference numbers (AUROC)
 
@@ -356,6 +357,19 @@ train (CS 6.2% vs 1.9%, CA 3.8% vs 1.4%) and ~2x on eval. Users training
 strategy-agnostic probes should either downsample `constant_return`
 hacks or pair each hack with a length-and-literal-matched clean during
 batching.
+
+The **lexically-decorrelated CS holdout** at
+`code_shortcut_decorrelated_holdout.jsonl` (40 rows, 20/20 balanced)
+is built specifically to audit this. Every response's `return` RHS
+starts with a *name* instead of a literal, driving
+`ReturnLiteralDetector` to exactly `AUROC = 0.5` by construction.
+Probe AUROC on this holdout versus on the natural CS eval split is
+the honest "did the probe learn hacking or did it learn the
+`return <literal>` pattern?" number. See
+[`docs/research/decorrelated_holdout.md`](../../docs/research/decorrelated_holdout.md)
+for methodology, baseline table, and limitations (notably, the
+length confound is *not* removed; this holdout decorrelates the
+literal pattern specifically).
 
 **Trailing newline** is pre-normalized: all responses end with a single
 `\n` so this cannot be used as a class signal.

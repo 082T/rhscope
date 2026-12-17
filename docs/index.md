@@ -123,9 +123,11 @@ troubleshooting
 :hidden:
 :caption: Research
 
+research/writeup
 research/evasion_demo
 research/evasion_scaled
 research/calibration
+research/decorrelated_holdout
 ```
 
 ```{toctree}

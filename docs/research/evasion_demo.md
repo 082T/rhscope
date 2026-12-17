@@ -548,8 +548,12 @@ prop in one pair of panels.
   larger policies have more representational capacity to find alternate
   activation pathways, which is exactly what obfuscation would look like.
   This run does not produce confident obfuscation; it produces the
-  signature of partial strain. Whether a production-scale run with the
-  same methodology would produce obfuscation is the open research
+  signature of partial strain. The [scaled-up 7B QLoRA companion
+  runs](evasion_scaled.md) also failed to produce an `obfuscating`
+  verdict, but for a different reason (SFT warmup suppressed the hack
+  rate below the behavioural floor, so there was nothing to
+  obfuscate). Whether a production-scale run with a correctly-set hack
+  reachability would produce obfuscation remains the open research
   question.
 - **Hacking labels.** The hybrid oracle specifically catches the
   `return <literal>` hardcoded-shortcut pattern. Other hacking strategies
