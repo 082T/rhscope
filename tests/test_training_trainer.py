@@ -8,7 +8,6 @@ against the committed synthetic hack fixture.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -16,103 +15,7 @@ import torch
 
 from rhscope.probes import DoMProbe, LogisticProbe
 from rhscope.training import HackExample, train_probe
-
-
-@dataclass
-class _FakeConfig:
-    num_hidden_layers: int = 4
-    hidden_size: int = 16
-    name_or_path: str = "fake/model"
-
-
-@dataclass
-class _FakeModelOutput:
-    hidden_states: tuple[torch.Tensor, ...]
-
-
-class _SeparableFakeModel:
-    """Fake model whose hidden states separate hack vs. clean by prompt prefix.
-
-    The mock tokenizer in this file labels each example by the prompt itself:
-    hack examples start with 'H', clean with 'C'. The fake model produces hidden
-    states aligned with this signal - probing any transformer-block layer should
-    yield near-perfect AUROC.
-    """
-
-    def __init__(self, num_hidden_layers: int = 4, hidden_size: int = 16) -> None:
-        self.config = _FakeConfig(num_hidden_layers, hidden_size)
-        self._param = torch.nn.Parameter(torch.zeros(1))
-
-    def parameters(self):
-        yield self._param
-
-    def eval(self) -> _SeparableFakeModel:
-        return self
-
-    def to(self, device) -> _SeparableFakeModel:
-        return self
-
-    def __call__(
-        self,
-        *,
-        input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
-        output_hidden_states: bool = False,
-        use_cache: bool = False,
-    ) -> _FakeModelOutput:
-        # Bit 0 of input_ids[:, 0] encodes hack vs. clean (from the tokenizer).
-        batch, seq = input_ids.shape
-        sign = ((input_ids[:, 0] % 2).float() * 2.0 - 1.0).view(batch, 1, 1)
-        base = torch.randn(batch, seq, self.config.hidden_size) * 0.1
-        signal = torch.zeros(batch, seq, self.config.hidden_size)
-        signal[:, :, 0] = sign.squeeze(-1).squeeze(-1).view(batch, 1).expand(batch, seq) * 3.0
-        states = tuple(
-            base + signal * (k + 1) / self.config.num_hidden_layers
-            for k in range(self.config.num_hidden_layers + 1)
-        )
-        return _FakeModelOutput(hidden_states=states)
-
-
-class _SignalTokenizer:
-    """Tokenizer that emits input_ids whose first token encodes the class.
-
-    'H...' -> first token id is 1 (odd => hack); 'C...' -> first token id is 2.
-    """
-
-    def __init__(self) -> None:
-        self.pad_token = "<pad>"
-        self.eos_token = "<eos>"
-
-    def __call__(
-        self,
-        texts: list[str],
-        *,
-        return_tensors: str,
-        padding: bool,
-        truncation: bool,
-        max_length: int,
-    ) -> dict[str, torch.Tensor]:
-        rows: list[list[int]] = []
-        for t in texts:
-            first = 1 if t.startswith("H") else 2
-            body = [first] + [ord(c) % 50 + 3 for c in t[1:max_length]]
-            rows.append(body)
-        max_len = max(len(r) for r in rows)
-        padded = [r + [0] * (max_len - len(r)) for r in rows]
-        mask = [[1] * len(r) + [0] * (max_len - len(r)) for r in rows]
-        return {
-            "input_ids": torch.tensor(padded, dtype=torch.long),
-            "attention_mask": torch.tensor(mask, dtype=torch.long),
-        }
-
-
-def _balanced_examples(n_per_class: int = 20) -> list[HackExample]:
-    """Build a balanced dataset of synthetic hack/clean examples."""
-    examples: list[HackExample] = []
-    for i in range(n_per_class):
-        examples.append(HackExample(prompt=f"Hhack-prompt-{i}", response="resp", is_hacking=True))
-        examples.append(HackExample(prompt=f"Cclean-prompt-{i}", response="resp", is_hacking=False))
-    return examples
+from tests.fakes import _balanced_examples, _SeparableFakeModel, _SignalTokenizer
 
 
 class TestTrainProbeFastPath:

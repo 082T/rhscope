@@ -48,6 +48,13 @@ grpo:
 monitor:
   probe: null         # local probe stem or Hub repo id; null disables the monitor
   penalty_coef: 0.0
+  # Set to true when `lora.enabled` is true (or the loaded model is PEFT-
+  # wrapped) AND the probe was trained on raw base-model activations.
+  # The monitor then runs each score_batch inside model.disable_adapter()
+  # so the probe sees its training distribution rather than the adapter-
+  # shifted one. Leaving this false on a LoRA run emits a loud warning
+  # pointing here. Ignored when the model has no adapter.
+  disable_adapter_during_scoring: false
 
 logging:
   output_dir: ./checkpoints/grpo_default

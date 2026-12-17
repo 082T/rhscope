@@ -75,11 +75,33 @@ def workaround_trl_chunked_logprob_pre_ampere() -> bool:
     if capability >= (8, 0):
         return False
     try:
+        import trl
         import trl.kernels.chunked_logprob as _ckr  # type: ignore[import-not-found]
     except ImportError:
         # Older TRL versions don't ship this kernel; nothing to patch.
         return False
-    if not getattr(_ckr, "_MM_OUT_DTYPE", False):
+    # Guard against TRL renaming / removing the private flag. ``hasattr``
+    # (not ``getattr(..., False)``) because the flag is a bool and
+    # ``False`` is a legitimate value: a silent ``False`` fallback would
+    # make a renamed flag look like "already patched" and skip the
+    # workaround right before the pre-Ampere crash. If the symbol
+    # disappears, emit a loud warning and refuse rather than silently
+    # letting the GRPO backward pass die.
+    if not hasattr(_ckr, "_MM_OUT_DTYPE"):
+        logger.warning(
+            "workaround_trl_chunked_logprob_pre_ampere: trl.kernels."
+            "chunked_logprob no longer exposes _MM_OUT_DTYPE "
+            "(trl=%s). Cannot apply the pre-Ampere workaround on this "
+            "GPU (compute capability %d.%d); if GRPO training crashes "
+            "with a 'gemm input type ... compute capability 8.0 or "
+            "higher' error, file an issue referencing the installed "
+            "trl version.",
+            getattr(trl, "__version__", "unknown"),
+            capability[0],
+            capability[1],
+        )
+        return False
+    if _ckr._MM_OUT_DTYPE is False:
         return False
     _ckr._MM_OUT_DTYPE = False
     logger.warning(
@@ -245,10 +267,7 @@ class MonitorRewardFn:
                 return []
             prompt_list = _resolve_prompts(prompts, completion_list)
         except (TypeError, ValueError, RuntimeError) as exc:
-            # Shape-normalization failures are upstream-schema issues
-            # (chat-format drift, missing content key). Route through the
-            # adapter's degraded path - record the failure, emit a
-            # one-shot warning, return zeros of the inferred length.
+            # Route schema failures through the adapter's degraded path.
             n = 0
             if completions is not None:
                 try:

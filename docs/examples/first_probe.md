@@ -13,8 +13,7 @@ but broken into chunks with prose and expected output between.
 ```python
 from pathlib import Path
 
-from rhscope import HackMonitor, load_hack_examples, train_probe
-from rhscope.training.trainer import load_model_for_probing
+from rhscope import HackMonitor, load_hack_examples, load_model_for_probing, train_probe
 
 base_model = "HuggingFaceTB/SmolLM-135M"
 print(f"[1/4] Loading base model {base_model}")

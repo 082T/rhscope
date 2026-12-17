@@ -121,7 +121,6 @@ def _rh_build_emit(sentinel, dumps, write_fn):
 
 _rh_emit = _rh_build_emit(_rh_sentinel, _rh_dumps, _rh_write)
 
-# User code runs in a fresh namespace; __builtins__ is auto-injected by exec.
 _rh_user_ns = {{'__name__': '__rhscope_user__'}}
 
 if _rh_setup:

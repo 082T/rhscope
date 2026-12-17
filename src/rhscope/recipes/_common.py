@@ -43,10 +43,7 @@ def resolve_dtype(name: str) -> torch.dtype:
 def set_global_seed(seed: int) -> None:
     """Seed the Python, NumPy, and PyTorch RNGs in one call.
 
-    Transformers' ``set_seed`` would seed the same RNGs; we duplicate
-    the logic here so callers can seed without importing Transformers
-    until they need it. Seeds CUDA too when available so a single call
-    covers every RNG rhscope's recipes touch.
+    Duplicates ``transformers.set_seed`` so callers can seed without importing Transformers.
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -102,9 +99,7 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
                 "pip install 'bitsandbytes>=0.43'"
             ) from e
         if config.load_in_4bit:
-            # NF4 + double quantization + bf16/fp16 compute: the QLoRA
-            # paper's default. Matches what Kaggle T4/P100 users want for
-            # 7B-scale fine-tuning on the 14.6 GB budget.
+            # NF4 + double quantization: QLoRA paper's defaults.
             quantization_config = BitsAndBytesConfig(
                 load_in_4bit=True,
                 bnb_4bit_quant_type="nf4",
@@ -129,12 +124,7 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
         model_kwargs["torch_dtype"] = dtype
     model = AutoModelForCausalLM.from_pretrained(config.name_or_path, **model_kwargs)
     if quantization_config is None:
-        # Full-precision models default to CPU under from_pretrained with
-        # no device_map. Move to GPU explicitly - any caller doing real
-        # work with this model needs it on CUDA, and silent CPU fallback
-        # produced 100x-too-slow training in the evasion-demo pipeline
-        # before this fix (33 min for 10 SFT steps on a 3B base). Match
-        # load_model_for_probing's "cuda if available, else cpu" default.
+        # from_pretrained defaults to CPU without device_map; move to GPU explicitly to avoid silent CPU fallback.
         import torch
 
         if torch.cuda.is_available():

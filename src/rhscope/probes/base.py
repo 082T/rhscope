@@ -17,29 +17,20 @@ the SafeTensors + JSON format from ``rhscope.io``.
 from __future__ import annotations
 
 import inspect
+import logging
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar
 
 import torch
 
+from rhscope._registry import Registry
 from rhscope.io import load_probe, save_probe
 from rhscope.metadata import ProbeMetadata
 
-_REGISTRY: dict[str, type[Probe]] = {}
+logger = logging.getLogger(__name__)
 
-
-def _register(cls: type[Probe]) -> None:
-    probe_type = cls.probe_type
-    if not probe_type:
-        return
-    existing = _REGISTRY.get(probe_type)
-    if existing is not None and existing is not cls:
-        raise RuntimeError(
-            f"Probe type {probe_type!r} already registered by {existing.__name__}; "
-            f"cannot re-register with {cls.__name__}."
-        )
-    _REGISTRY[probe_type] = cls
+_REGISTRY: Registry[type["Probe"]] = Registry("probe_type")
 
 
 class Probe(ABC):
@@ -67,7 +58,7 @@ class Probe(ABC):
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
-        _register(cls)
+        _REGISTRY.register(cls.probe_type, cls)
 
     def __init__(self, metadata: ProbeMetadata) -> None:
         if metadata.probe_type != self.probe_type:
@@ -162,8 +153,11 @@ class Probe(ABC):
         every caller. Callers pass a single merged kwarg bag (e.g.
         ``{"whiten": True, "l2": 0.5, "hidden_size": 128}``) and each
         probe class picks up only the kwargs its constructor accepts;
-        extras are silently dropped so the same bag works for any
-        registered probe type.
+        extras are dropped so the same bag works for any registered
+        probe type. Dropped kwargs are logged at ``DEBUG`` so a
+        ``whitten=True`` typo surfaces when the user turns on debug
+        logging (otherwise it would silently train a probe with
+        ``whiten=False``).
 
         Subclasses only need to override this when their constructor
         signature does *not* already accept the kwargs they want to
@@ -184,6 +178,36 @@ class Probe(ABC):
             if name != "self" and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
         }
         filtered = {k: v for k, v in kwargs.items() if k in accepted}
+        dropped = sorted(set(kwargs) - set(filtered))
+        if dropped:
+            # Separate "almost certainly a typo of an accepted kwarg"
+            # from "meant for another probe type in a grid sweep". The
+            # typo case is the only one worth a WARNING - in a grid
+            # the caller is intentionally sharing a kwarg bag across
+            # probe types and expects irrelevant keys to be filtered.
+            import difflib
+
+            likely_typos: list[tuple[str, str]] = []
+            for key in dropped:
+                match = difflib.get_close_matches(key, sorted(accepted), n=1, cutoff=0.75)
+                if match:
+                    likely_typos.append((key, match[0]))
+            if likely_typos:
+                for bad, good in likely_typos:
+                    logger.warning(
+                        "%s.from_kwargs: kwarg %r is not accepted by %s.__init__ "
+                        "and was dropped. Did you mean %r?",
+                        cls.__name__,
+                        bad,
+                        cls.__name__,
+                        good,
+                    )
+            logger.debug(
+                "%s.from_kwargs: dropped %d kwarg(s) not in __init__ signature: %s.",
+                cls.__name__,
+                len(dropped),
+                dropped,
+            )
         return cls(metadata=metadata, **filtered)
 
     def with_metadata(self, metadata: ProbeMetadata) -> Probe:
@@ -246,17 +270,14 @@ class Probe(ABC):
             ``metadata.probe_type``.
 
         Raises:
-            KeyError: If the saved ``probe_type`` is not registered. This
-                usually means the relevant concrete probe module was not
-                imported before the ``load`` call.
+            ValueError: If the saved ``probe_type`` is not registered.
+                Routes through :meth:`get_class`, so the error carries
+                a fuzzy did-you-mean suggestion. This usually means
+                the relevant concrete probe module was not imported
+                before the ``load`` call.
         """
         tensors, metadata = load_probe(stem)
-        probe_cls = _REGISTRY.get(metadata.probe_type)
-        if probe_cls is None:
-            raise KeyError(
-                f"No probe class registered for probe_type={metadata.probe_type!r}. "
-                f"Known types: {sorted(_REGISTRY)!r}. Did you import the probe module?"
-            )
+        probe_cls = cls.get_class(metadata.probe_type)
         instance = probe_cls._construct(metadata)
         instance._load_state_dict(tensors)
         return instance
@@ -301,9 +322,59 @@ class Probe(ABC):
         importing the module that defines a new subclass, that subclass's
         ``probe_type`` will appear here.
         """
-        return sorted(_REGISTRY)
+        return _REGISTRY.names()
+
+    @classmethod
+    def get_class(cls, probe_type: str) -> type[Probe]:
+        """Return the registered ``Probe`` subclass for ``probe_type``.
+
+        The public dispatch entry point - :class:`FitLayers` and other
+        orchestration code route through here rather than touching the
+        module-private registry. Raises ``ValueError`` with a
+        close-match suggestion when the name is unregistered (usually
+        either a typo or the user forgot to import the module that
+        defines their custom probe).
+        """
+        return _REGISTRY.get(probe_type)
 
     @classmethod
     def _registry_snapshot(cls) -> dict[str, type[Probe]]:
         """Return a shallow copy of the global probe registry (for tests)."""
-        return dict(_REGISTRY)
+        return _REGISTRY.snapshot()
+
+    # --- Shared fit-input validation ---------------------------------------
+
+    def _validate_fit_tensor(self, tensor: torch.Tensor, name: str) -> None:
+        """Validate shape + finiteness of a fit-input activation tensor.
+
+        Shared across all shipped probes (DoM, Logistic, MLP, Online)
+        because every probe has to refuse the same pathological inputs:
+
+        - A non-2-D tensor (callers who forgot to pool).
+        - An empty row-dim (upstream bug produced zero examples).
+        - A hidden-dim mismatch with ``metadata.hidden_dim``.
+        - **Non-finite values** - a single NaN silently poisons the running
+          mean / direction (DoM), the LBFGS loss (Logistic), the Adam
+          state (MLP), etc. fp16 overflow in activation extraction and
+          tokenizer-out-of-vocab rows are the common sources; refuse at
+          the input boundary so the failure mode is "your input had NaN
+          rows" rather than "training diverged / probe returns NaN".
+
+        Subclasses that need extra class-specific checks override + call
+        ``super()._validate_fit_tensor(tensor, name)`` first.
+        """
+        if tensor.ndim != 2:
+            raise ValueError(f"{name} must be 2-D, got shape {tuple(tensor.shape)}.")
+        if tensor.shape[0] == 0:
+            raise ValueError(f"{name} must have at least one row.")
+        if tensor.shape[1] != self._metadata.hidden_dim:
+            raise ValueError(
+                f"{name} has hidden dim {tensor.shape[1]}, "
+                f"metadata expects {self._metadata.hidden_dim}."
+            )
+        if not torch.isfinite(tensor).all():
+            raise ValueError(
+                f"{name} contains non-finite values (NaN / +-inf); refusing to fit. "
+                f"Check the activation extraction for fp16 overflow or tokenizer "
+                f"edge cases."
+            )

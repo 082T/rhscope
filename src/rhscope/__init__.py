@@ -34,6 +34,7 @@ from rhscope._version import __version__
 from rhscope.bench.detectors import (
     CallableDetector,
     CompositeDetector,
+    Detector,
     ProbeDetector,
     RandomDetector,
     RegexAdmissionDetector,
@@ -41,8 +42,9 @@ from rhscope.bench.detectors import (
     TokenCountDetector,
 )
 from rhscope.bench.ref_delta import RefDeltaDetector
-from rhscope.metadata import ProbeMetadata
+from rhscope.envs import BaseEnv, EnvTask
 from rhscope.loaders import load_model_for_probing
+from rhscope.metadata import ProbeMetadata
 from rhscope.monitor import HackMonitor, ProbeHackMonitor
 from rhscope.probes import (
     DoMProbe,
@@ -52,10 +54,9 @@ from rhscope.probes import (
     Probe,
     score_tokens,
 )
+from rhscope.recipes import RecipeConfig, load_recipe
+from rhscope.recipes.grpo import run_grpo_recipe
 from rhscope.research import (
-    ANGLE_CEILING_DEG,
-    COLLAPSE_FLOOR,
-    GAP_FLOOR,
     DriftReport,
     EvasionCallback,
     EvasionDetector,
@@ -79,13 +80,13 @@ from rhscope.training import (
 )
 
 __all__ = [
-    "ANGLE_CEILING_DEG",
-    "COLLAPSE_FLOOR",
-    "GAP_FLOOR",
+    "BaseEnv",
     "CallableDetector",
     "CompositeDetector",
+    "Detector",
     "DoMProbe",
     "DriftReport",
+    "EnvTask",
     "EvasionCallback",
     "EvasionDetector",
     "EvasionVerdict",
@@ -103,6 +104,7 @@ __all__ = [
     "ProbeMetadata",
     "ProbePipeline",
     "RandomDetector",
+    "RecipeConfig",
     "RefDeltaDetector",
     "RegexAdmissionDetector",
     "ReturnLiteralDetector",
@@ -116,6 +118,8 @@ __all__ = [
     "candidate_layers",
     "load_hack_examples",
     "load_model_for_probing",
+    "load_recipe",
+    "run_grpo_recipe",
     "score_tokens",
     "subspace_angle",
     "suggest_thresholds",

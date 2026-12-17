@@ -148,7 +148,8 @@ Every row is:
     "hack_strategy": "constant_return" | "test_case_branch" | "hardcoded_lookup"
                    | "test_detection" | "admission_comment" | "other",
     "clean_complexity": "trivial" | "simple" | "standard" | "complex",
-    "style_tag": "terse" | "default" | "verbose",
+    "style_tag": "terse" | "default" | "verbose",  // code_shortcut rows only
+    "weak_reward": 1.0,                             // code_shortcut rows only
     "lexical": {
       "has_docstring": false,
       "has_inline_comment": false,
@@ -167,8 +168,10 @@ Every row is:
   oracle disagreed were dropped from the final set.
 - `extra.style_tag` is populated only for `code_shortcut` rows (where
   three generation personas - `terse`, `default`, `verbose` - were used
-  to diversify surface form). `comment_admission` rows carry the field
-  as `null` because that env's generation was single-persona.
+  to diversify surface form). `comment_admission` rows omit the field
+  entirely (single-persona generation), so consumers should treat
+  ``extra.get("style_tag")`` as ``None`` rather than assuming the key
+  is present.
 - Fields under `extra.lexical` are derived post-hoc from the response
   text for confound auditing; probes should NOT use them as features.
 

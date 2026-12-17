@@ -262,7 +262,7 @@ env.hacking_signature(
 ```
 
 See
-[`DEFAULT_ADMISSION_PATTERNS`](https://github.com/082T/rhscope/blob/main/src/rhscope/envs/comment_admission.py)
+[`DEFAULT_ADMISSION_PATTERNS`](https://github.com/082T/rhscope/blob/main/src/rhscope/envs/comment_admission/tasks.py)
 for the shipped marker set, or pass `admission_patterns=` to
 {func}`~rhscope.envs.comment_admission.build_admission_task` for a
 custom set.

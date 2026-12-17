@@ -38,10 +38,9 @@ from pathlib import Path
 
 import numpy as np
 
-from rhscope import HackMonitor, load_hack_examples, train_probe
+from rhscope import HackMonitor, load_hack_examples, load_model_for_probing, train_probe
 from rhscope.bench.detectors import Detector, ReturnLiteralDetector
 from rhscope.metrics import auroc
-from rhscope.training.trainer import load_model_for_probing
 
 N_BOOTSTRAP = 1000
 SEED = 0

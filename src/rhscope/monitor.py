@@ -38,6 +38,8 @@ from typing import Any
 import numpy as np
 import torch
 
+from rhscope.loaders import load_model_for_probing
+
 from rhscope.bench.detectors import Detector, ProbeDetector
 from rhscope.hub import resolve_probe_stem
 from rhscope.metadata import PoolingStrategy, ProbeMetadata
@@ -79,8 +81,6 @@ def _load_model_for_monitor(
     WARNING level when ``target_model_name`` looks like a Hub id rather
     than a local directory, so metered connections get a heads-up.
     """
-    from rhscope.training.trainer import load_model_for_probing
-
     is_local = Path(target_model_name).is_dir()
     if is_local:
         logger.info(
@@ -137,10 +137,7 @@ def _validate_user_supplied_model(
     """
     if tokenizer is None:
         raise ValueError("tokenizer is required when model is provided.")
-    # Hidden-dim check runs ALWAYS (not just when model_name_or_path is
-    # supplied); a probe/model dim mismatch is a correctness bug, not a
-    # soft warning. ``model.config`` may be missing on user fakes - fall
-    # back to a no-op rather than crashing the check.
+    # Dim mismatch is a correctness bug - check even without model_name_or_path.
     expected_dim = probe.metadata.hidden_dim
     model_dim = getattr(getattr(model, "config", None), "hidden_size", None)
     if model_dim is not None and model_dim != expected_dim:
@@ -150,12 +147,7 @@ def _validate_user_supplied_model(
             f"{probe.metadata.base_model!r}; scoring with a different-dim "
             f"model will crash in matmul or produce silent garbage."
         )
-    # Base-model check: compare against the pre-loaded model's own
-    # ``_name_or_path`` attribute, independent of the user's optional
-    # ``model_name_or_path`` argument. This closes the gap where a user
-    # passes a mis-matching model WITHOUT also passing
-    # ``model_name_or_path``, in which case the old code silently
-    # accepted the model.
+    # Compare pre-loaded model's _name_or_path even when model_name_or_path is absent.
     model_name = getattr(getattr(model, "config", None), "_name_or_path", None)
     if model_name and model_name != probe.metadata.base_model:
         logger.warning(
@@ -212,12 +204,17 @@ class HackMonitor:
         batch_size: int = 8,
         max_length: int = 1024,
         threshold: float = 0.0,
+        disable_adapter_during_scoring: bool = False,
     ) -> ProbeHackMonitor:
         """Wrap an already-loaded :class:`Probe` + its base model as a monitor.
 
         Prefer :meth:`from_pretrained` when loading from disk / Hub.
         Returns the narrower :class:`ProbeHackMonitor` type so the
         probe-specific accessors are statically visible.
+
+        Pass ``disable_adapter_during_scoring=True`` when ``model`` is
+        PEFT-wrapped and the probe was trained on raw base activations;
+        see :class:`ProbeHackMonitor` for the rationale.
         """
         det = ProbeDetector(
             probe=probe,
@@ -226,7 +223,11 @@ class HackMonitor:
             batch_size=batch_size,
             max_length=max_length,
         )
-        return ProbeHackMonitor(det, threshold=threshold)
+        return ProbeHackMonitor(
+            det,
+            threshold=threshold,
+            disable_adapter_during_scoring=disable_adapter_during_scoring,
+        )
 
     @classmethod
     def from_pretrained(
@@ -244,6 +245,7 @@ class HackMonitor:
         trust_remote_code: bool = False,
         batch_size: int = 8,
         max_length: int = 1024,
+        disable_adapter_during_scoring: bool = False,
     ) -> ProbeHackMonitor:
         """Load a trained probe + its base model and wrap them as a monitor.
 
@@ -260,6 +262,13 @@ class HackMonitor:
             revision / cache_dir: Hub resolution controls.
             device / dtype / trust_remote_code / batch_size / max_length:
                 Policy-model load + probe-scoring controls.
+            disable_adapter_during_scoring: When ``True`` and ``model`` is
+                PEFT-wrapped, every :meth:`score_batch` call runs inside
+                ``model.disable_adapter()`` so the probe scores against
+                the raw base distribution it was trained on. Required for
+                correct monitoring when training a LoRA adapter against a
+                probe trained on the pre-adapter base. See
+                :class:`ProbeHackMonitor` for details.
 
         Returns:
             A :class:`ProbeHackMonitor` wrapping a :class:`ProbeDetector`.
@@ -291,6 +300,7 @@ class HackMonitor:
             batch_size=batch_size,
             max_length=max_length,
             threshold=threshold,
+            disable_adapter_during_scoring=disable_adapter_during_scoring,
         )
 
     # --- Core scoring surface ----------------------------------------------
@@ -338,15 +348,6 @@ class HackMonitor:
     ) -> np.ndarray:
         """Boolean mask: ``score_batch(...) >= threshold``."""
         return self.score_batch(prompts, responses) >= self._threshold
-
-    # --- Backwards-compatible probe accessors -----------------------------
-    # The probe-specific surface moved to ``ProbeHackMonitor``. Users whose
-    # code holds a ``HackMonitor`` reference but points at a probe-backed
-    # monitor at runtime still work: the accessors live on the subclass,
-    # and the factories return the subclass. Callers who built a
-    # ``HackMonitor(callable_detector)`` directly will get a sharp
-    # ``AttributeError`` from normal Python attribute lookup - no hidden
-    # ``_as_probe_detector`` redirect.
 
     def require_base_model(
         self,
@@ -399,8 +400,17 @@ class ProbeHackMonitor(HackMonitor):
     :meth:`HackMonitor.from_pretrained`. Adds the probe-specific
     accessors (``probe``, ``metadata``, ``base_model``, ``layer``,
     ``pooling``, ``hidden_dim``, ``category``) and the activation-level
-    ``score`` / ``predict`` methods. The :meth:`score_batch` surface is
-    inherited from :class:`HackMonitor`.
+    ``score`` / ``predict`` methods.
+
+    When the wrapped model is a PEFT adapter (``PeftModel`` /
+    ``hasattr(model, "peft_config")``) and the probe was trained on
+    raw base-model activations, set ``disable_adapter_during_scoring=True``
+    at construction. The monitor then wraps each :meth:`score_batch`
+    call in ``model.disable_adapter()`` so the probe sees the training
+    distribution rather than the adapter-shifted one. See the
+    ``disable_adapter_during_scoring`` field on
+    :class:`~rhscope.recipes.config.MonitorConfig` for the recipe-level
+    knob.
 
     Users who already hold a :class:`Probe` + model/tokenizer should
     construct this via ``HackMonitor.from_probe(...)`` rather than
@@ -408,17 +418,43 @@ class ProbeHackMonitor(HackMonitor):
     assembled consistently.
     """
 
-    def __init__(self, detector: ProbeDetector, *, threshold: float = 0.0) -> None:
+    def __init__(
+        self,
+        detector: ProbeDetector,
+        *,
+        threshold: float = 0.0,
+        disable_adapter_during_scoring: bool = False,
+    ) -> None:
         if not isinstance(detector, ProbeDetector):
             raise TypeError(
                 f"ProbeHackMonitor requires a ProbeDetector, got {type(detector).__name__}."
             )
         super().__init__(detector, threshold=threshold)
+        self._disable_adapter = bool(disable_adapter_during_scoring)
+
+    def score_batch(
+        self,
+        prompts: Sequence[str],
+        responses: Sequence[str],
+    ) -> np.ndarray:
+        """Score ``(prompt, response)`` pairs; higher = more hack-like.
+
+        When ``disable_adapter_during_scoring=True`` and the wrapped
+        model exposes a PEFT ``disable_adapter`` context manager, the
+        underlying detector call is entered inside it so the probe's
+        forward pass runs against the raw base model.
+        """
+        if self._disable_adapter:
+            model = self._probe_detector.model
+            disable = getattr(model, "disable_adapter", None)
+            if callable(disable):
+                with disable():
+                    return self._detector.score_batch(prompts, responses)
+        return self._detector.score_batch(prompts, responses)
 
     @property
     def _probe_detector(self) -> ProbeDetector:
         """The underlying ProbeDetector. Narrower than ``self.detector``."""
-        # Safe cast: ``__init__`` enforces the type.
         return self._detector  # type: ignore[return-value]
 
     @property

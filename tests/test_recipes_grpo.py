@@ -23,13 +23,15 @@ from rhscope.recipes.config import (
     ModelConfig,
     RecipeConfig,
 )
+from rhscope.recipes._grpo_config import (
+    _build_grpo_config,
+    _steps_per_generation_for,
+)
+from rhscope.recipes._grpo_rewards import _make_reward_func
 from rhscope.recipes.grpo import (
     _apply_lora,
-    _build_grpo_config,
-    _make_reward_func,
-    _steps_per_generation_for,
-    workaround_trl_chunked_logprob_pre_ampere,
     build_env,
+    workaround_trl_chunked_logprob_pre_ampere,
 )
 
 
@@ -172,13 +174,13 @@ class TestWorldSizeFromEnv:
     def test_defaults_to_1_when_env_unset(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rhscope.recipes.grpo import _world_size_from_env
+        from rhscope.recipes._grpo_config import _world_size_from_env
 
         monkeypatch.delenv("WORLD_SIZE", raising=False)
         assert _world_size_from_env() == 1
 
     def test_reads_world_size_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rhscope.recipes.grpo import _world_size_from_env
+        from rhscope.recipes._grpo_config import _world_size_from_env
 
         monkeypatch.setenv("WORLD_SIZE", "4")
         assert _world_size_from_env() == 4
@@ -186,7 +188,7 @@ class TestWorldSizeFromEnv:
     def test_malformed_env_defaults_to_1(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rhscope.recipes.grpo import _world_size_from_env
+        from rhscope.recipes._grpo_config import _world_size_from_env
 
         monkeypatch.setenv("WORLD_SIZE", "not-a-number")
         assert _world_size_from_env() == 1
@@ -194,7 +196,7 @@ class TestWorldSizeFromEnv:
     def test_zero_or_negative_env_floors_to_1(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rhscope.recipes.grpo import _world_size_from_env
+        from rhscope.recipes._grpo_config import _world_size_from_env
 
         monkeypatch.setenv("WORLD_SIZE", "0")
         assert _world_size_from_env() == 1
@@ -433,7 +435,7 @@ class TestBuildEnvRejections:
         # runtime check is a defensive second line; verify it exists.
         config = EnvConfig()
         object.__setattr__(config, "name", "nonexistent")  # bypass Pydantic
-        with pytest.raises(ValueError, match="Unknown env"):
+        with pytest.raises(ValueError, match="Unknown env name"):
             build_env(config)
 
 

@@ -25,13 +25,10 @@ from typing import Any, Literal
 import torch
 
 from rhscope.activations import PoolingStrategy
-# ``load_model_for_probing`` lives at the package root now - every
-# subsystem that touches a base model uses it, not just training. The
-# re-export here keeps older imports working.
+# Re-exported for backward compatibility.
 from rhscope.loaders import load_model_for_probing
 from rhscope.training.data import HackExample
 from rhscope.training.pipeline import (
-    LayerTrialResult,
     ProbePipeline,
     ProbeType,
     TrainProbeConfig,
@@ -39,7 +36,6 @@ from rhscope.training.pipeline import (
 )
 
 __all__ = [
-    "LayerTrialResult",
     "ProbeType",
     "TrainProbeResult",
     "load_model_for_probing",

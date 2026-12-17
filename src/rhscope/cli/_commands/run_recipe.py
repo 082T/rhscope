@@ -26,10 +26,7 @@ def cmd_run_recipe(args: argparse.Namespace) -> int:
         raw = apply_overrides(raw, args.override)
         config = RecipeConfig.model_validate(raw)
     except _yaml.YAMLError as e:
-        # YAMLError is NOT a ValueError subclass, so without this it falls
-        # through to the generic Exception handler and the CLI exits with
-        # a stack trace instead of the "error: invalid recipe: ..." line
-        # advertised for every other load failure.
+        # YAMLError is not a ValueError subclass; handle it before falling to the generic path.
         sys.stderr.write(f"error: invalid recipe YAML: {e}\n")
         return 2
     except ValueError as e:

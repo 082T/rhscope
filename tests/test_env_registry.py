@@ -36,7 +36,7 @@ class TestRegistry:
         assert cls is _RegistryTestEnv
 
     def test_unknown_lookup_raises(self) -> None:
-        with pytest.raises(KeyError, match="not_a_real_env"):
+        with pytest.raises(ValueError, match="not_a_real_env"):
             BaseEnv.get_env_class("not_a_real_env")
 
     def test_duplicate_name_registration_raises(self) -> None:

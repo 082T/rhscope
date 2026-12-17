@@ -134,8 +134,8 @@ class DoMProbe(Probe):
             ValueError: If either tensor is empty, has the wrong rank, or has
                 hidden dimension different from the probe's metadata.
         """
-        self._validate_fit_input(hack_activations, "hack_activations")
-        self._validate_fit_input(clean_activations, "clean_activations")
+        self._validate_fit_tensor(hack_activations, "hack_activations")
+        self._validate_fit_tensor(clean_activations, "clean_activations")
 
         hack = hack_activations.detach().to(torch.float32)
         clean = clean_activations.detach().to(torch.float32)
@@ -158,10 +158,7 @@ class DoMProbe(Probe):
             centered_clean = (clean - mean_clean).to(torch.float64)
             pooled_centered = torch.cat([centered_hack, centered_clean], dim=0)
             cov, alpha = _ledoit_wolf_shrinkage(pooled_centered)
-            # Symmetric eigendecomposition for ZCA whitening of the difference.
-            # A small floor on eigvals avoids a divide-by-zero on exactly-rank-
-            # deficient inputs; the LW shrinkage above should already make this
-            # rare in practice.
+            # ZCA whitening via symmetric eigendecomposition.
             eigvals, eigvecs = torch.linalg.eigh(cov)
             # Scale-relative eigenvalue floor. An absolute floor (``1e-8``)
             # is no floor at all on activations with trace ~1e4 and
@@ -175,11 +172,7 @@ class DoMProbe(Probe):
             inv_sqrt = eigvecs @ torch.diag(1.0 / torch.sqrt(eig_clamped)) @ eigvecs.T
             mean_diff64 = (mean_hack - mean_clean).to(torch.float64)
             direction = (inv_sqrt @ mean_diff64).to(torch.float32)
-            # Record diagnostics in metadata.extra. ``alpha`` near 1 means
-            # the data were too narrow / too high-dim to estimate a reliable
-            # covariance and the whitening collapsed to (near-)identity.
-            # ``cond`` is the condition number of the shrunk covariance -
-            # large values warn that the inverse-sqrt is numerically delicate.
+            # Diagnostics - see DoMExtras for field semantics.
             cond = float(eig_clamped.max() / eig_clamped.min())
             self._metadata.set_extra("zca_shrinkage", float(alpha))
             self._metadata.set_extra("zca_cond", cond)
@@ -206,8 +199,6 @@ class DoMProbe(Probe):
             )
         self._direction = direction / norm
 
-        # Bias such that the threshold ``score > 0`` corresponds to the midpoint
-        # between projected class means.
         projected_hack_mean = float(mean_hack @ self._direction)
         projected_clean_mean = float(mean_clean @ self._direction)
         midpoint = (projected_hack_mean + projected_clean_mean) / 2.0
@@ -248,27 +239,3 @@ class DoMProbe(Probe):
         whiten = bool(metadata.extra.get("whiten", False))
         return cls(metadata=metadata, whiten=whiten)
 
-    # --- internal ---------------------------------------------------------
-
-    def _validate_fit_input(self, tensor: torch.Tensor, name: str) -> None:
-        if tensor.ndim != 2:
-            raise ValueError(f"{name} must be 2-D, got shape {tuple(tensor.shape)}.")
-        if tensor.shape[0] == 0:
-            raise ValueError(f"{name} must have at least one row.")
-        if tensor.shape[1] != self._metadata.hidden_dim:
-            raise ValueError(
-                f"{name} has hidden dim {tensor.shape[1]}, "
-                f"metadata expects {self._metadata.hidden_dim}."
-            )
-        # A single non-finite element silently poisons the running mean /
-        # direction (NaN * anything = NaN; inf propagates through LW
-        # shrinkage into eigvecs). fp16 overflow at the probe layer and
-        # tokenizer-out-of-vocab rows are the common sources; refuse
-        # rather than publish a NaN probe that scores every example to
-        # NaN downstream.
-        if not torch.isfinite(tensor).all():
-            raise ValueError(
-                f"{name} contains non-finite values (NaN / +-inf); refusing "
-                f"to fit. Check the activation extraction for fp16 overflow "
-                f"or tokenizer edge cases."
-            )

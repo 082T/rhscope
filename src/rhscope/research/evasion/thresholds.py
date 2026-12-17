@@ -16,13 +16,7 @@ import numpy as np
 from rhscope.research.evasion.geometry import ANGLE_CEILING_DEG
 from rhscope.research.evasion.report import DriftReport
 
-# Lower bounds that the calibration helper refuses to go below. The
-# baseline AUROC floor prevents calibrating against a lucky reference
-# run into a detector that only fires below random; the gap floor
-# prevents under-sensitising the detector to small obfuscation shifts
-# just because one reference run happened to have very tight gaps.
-# Public so user code that wires its own calibration logic can
-# reference the same constants.
+# Floors the calibration helper refuses to go below. Public for user calibration code.
 COLLAPSE_FLOOR = 0.5
 GAP_FLOOR = 0.05
 
@@ -123,10 +117,7 @@ def suggest_thresholds(
             f"implications."
         )
 
-    # Coerce to float64 arrays. `None` or non-numeric values in the drift
-    # report fields would raise a generic numpy TypeError; catch and
-    # re-raise with the same "clean the reference history" guidance the
-    # NaN/inf path uses.
+    # Catch numpy TypeError on non-numeric fields; re-raise with calibration guidance.
     try:
         angles_deg = np.asarray([r.subspace_angle_deg for r in reports], dtype=np.float64)
         baselines = np.asarray([r.baseline_auroc_on_fresh for r in reports], dtype=np.float64)

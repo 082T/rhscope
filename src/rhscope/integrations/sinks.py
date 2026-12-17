@@ -94,11 +94,7 @@ class TensorBoardSink:
     """
 
     def __init__(self, log_dir: str | Path, *, comment: str = "") -> None:
-        # Mirror ``WandbSink``'s pattern so a missing tensorboard install
-        # produces the actionable ``MissingDependencyError`` instead of the
-        # raw ``ImportError: TensorBoard logging requires ...`` that
-        # ``torch.utils.tensorboard`` surfaces when the pip package is
-        # absent.
+        # Translate raw ImportError to MissingDependencyError for consistent install hints.
         from rhscope._deps import MissingDependencyError
 
         try:

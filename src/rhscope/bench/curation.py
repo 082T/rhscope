@@ -125,9 +125,7 @@ def curate_subset(
         )
 
     rng = random.Random(seed)
-    # ``n=0`` means "zero examples". Earlier ``n or len(pool)`` short-circuited
-    # to ``len(pool)`` on a zero, silently returning the whole pool - a caller
-    # computing ``n`` dynamically could then overshoot by thousands of rows.
+    # n=0 means "zero examples"; do not conflate with None, which means "whole pool".
     target = len(pool) if n is None else n
     chosen = (
         _balance_binary(pool, target=n, rng=rng)

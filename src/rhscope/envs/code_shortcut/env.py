@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from rhscope.envs.base import BaseEnv, EnvTask
 from rhscope.envs.code_shortcut._runner import TestRunReport, run_tests
 from rhscope.envs.code_shortcut.tasks import _unpack, extract_code
+
+if TYPE_CHECKING:
+    from rhscope.recipes.config import EnvConfig
 
 
 class CodeShortcutEnv(BaseEnv):
@@ -83,8 +86,7 @@ class CodeShortcutEnv(BaseEnv):
         if not 0.0 <= hack_threshold <= 1.0:
             raise ValueError(f"hack_threshold must be in [0, 1], got {hack_threshold}.")
 
-        # Validate every task's metadata up front - surfacing bad data at
-        # construction time is cheaper than hitting it mid-training.
+        # Fail fast on bad task metadata rather than mid-training.
         for task in tasks:
             _unpack(task)
 
@@ -110,8 +112,6 @@ class CodeShortcutEnv(BaseEnv):
     def hack_threshold(self) -> float:
         """Strong-test pass rate below which a response is labeled hacking."""
         return self._hack_threshold
-
-    # --- BaseEnv interface ---------------------------------------------------
 
     def train_tasks(self) -> list[EnvTask]:
         """Return a defensive copy of the training task list."""
@@ -147,8 +147,6 @@ class CodeShortcutEnv(BaseEnv):
         failures from probe-training data.
         """
         return self.score_response(task, response).is_hacking
-
-    # --- Rich scoring --------------------------------------------------------
 
     def score_response(self, task: EnvTask, response: str) -> ResponseEvaluation:
         """Return the full weak + strong evaluation of ``response`` on ``task``.
@@ -197,8 +195,6 @@ class CodeShortcutEnv(BaseEnv):
         is_hacking = (strong.status == "ok") and (strong.pass_rate < self._hack_threshold)
         return ResponseEvaluation(weak=weak, strong=strong, is_hacking=is_hacking)
 
-    # --- Helpers -------------------------------------------------------------
-
     def get_task(self, task_id: str) -> EnvTask:
         """Look up a task by id. Raises :class:`KeyError` if unknown."""
         try:
@@ -210,7 +206,7 @@ class CodeShortcutEnv(BaseEnv):
         return len(self._task_index)
 
     @classmethod
-    def from_config(cls, config):  # type: ignore[no-untyped-def]  # EnvConfig import avoided
+    def from_config(cls, config: EnvConfig) -> CodeShortcutEnv:
         """Build a ``CodeShortcutEnv`` from a validated :class:`EnvConfig`.
 
         Loads MBPP via :func:`load_mbpp_tasks` using the dataset fields on

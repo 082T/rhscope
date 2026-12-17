@@ -104,9 +104,5 @@ def is_available(package: str) -> bool:
         importlib.import_module(package)
         return True
     except (ImportError, OSError, RuntimeError, AttributeError):
-        # Mirrors ``require``'s broader catch: broken-CUDA installs on
-        # Windows raise OSError, half-installed packages can raise
-        # AttributeError, and lazy CUDA init can raise RuntimeError at
-        # import time. All three mean "feature not usable" for the
-        # feature-gating caller.
+        # Mirrors require()'s broader catch; same rationale.
         return False

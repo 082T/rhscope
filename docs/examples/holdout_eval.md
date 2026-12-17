@@ -33,8 +33,7 @@ layer selection; the outer one is the clean generalisation number.
 ```python
 from pathlib import Path
 
-from rhscope import load_hack_examples, train_probe
-from rhscope.training.trainer import load_model_for_probing
+from rhscope import load_hack_examples, load_model_for_probing, train_probe
 
 repo_root = Path(__file__).resolve().parent.parent
 train_path = repo_root / "data" / "synthetic_v2" / "code_shortcut.jsonl"

@@ -62,8 +62,6 @@ class MLPProbe(Probe):
         seed: int | None = None,
     ) -> None:
         super().__init__(metadata)
-        # Prefer explicit kwargs; fall back to metadata.extra (for round-trip);
-        # final fallback is the library default.
         resolved_hidden = (
             hidden_size if hidden_size is not None else int(metadata.extra.get("hidden_size", 64))
         )
@@ -75,11 +73,9 @@ class MLPProbe(Probe):
         self._max_epochs = int(max_epochs)
         self._patience = int(patience)
         self._seed = int(resolved_seed)
-        # Record the resolved values back onto metadata so save/load persists them.
         self._metadata.set_extra("hidden_size", self._hidden_size)
         self._metadata.set_extra("l2", self._l2)
         self._metadata.set_extra("seed", self._seed)
-        # Initialised at construction so state_dict is always serialisable.
         self._w1 = torch.zeros(metadata.hidden_dim, self._hidden_size, dtype=torch.float32)
         self._b1 = torch.zeros(self._hidden_size, dtype=torch.float32)
         self._w2 = torch.zeros(self._hidden_size, dtype=torch.float32)
@@ -109,8 +105,8 @@ class MLPProbe(Probe):
         Raises:
             ValueError: If inputs are empty or mis-shaped.
         """
-        self._validate(hack_activations, "hack_activations")
-        self._validate(clean_activations, "clean_activations")
+        self._validate_fit_tensor(hack_activations, "hack_activations")
+        self._validate_fit_tensor(clean_activations, "clean_activations")
 
         rng = torch.Generator().manual_seed(self._seed)
 
@@ -129,13 +125,8 @@ class MLPProbe(Probe):
             dim=0,
         )
 
-        # Deterministic shuffle into a train / early-stop-holdout split
-        # carved from the fit data. An external caller does their own
-        # train/val/test split; this internal holdout is purely for the
-        # MLP's early-stopping decision and never leaks to the caller as
-        # a "val" score (the outer ``train_probe`` reports its own val
-        # AUROC on a separate split). Named ``holdout`` rather than
-        # ``val`` to avoid colliding with the outer val set in logs.
+        # Internal early-stopping holdout - never surfaces as the caller's
+        # "val" set; named `holdout` to avoid log confusion with the outer val.
         perm = torch.randperm(x.shape[0], generator=rng)
         x = x[perm]
         y = y[perm]
@@ -148,7 +139,6 @@ class MLPProbe(Probe):
             x_train, y_train = x[:n_train], y[:n_train]
             x_holdout, y_holdout = x[n_train:], y[n_train:]
 
-        # Fresh Xavier-style init for training; seeded for reproducibility.
         hidden = self._hidden_size
         in_dim = x.shape[1]
         w1 = torch.empty(in_dim, hidden)
@@ -180,11 +170,8 @@ class MLPProbe(Probe):
                 hv = torch.tanh(x_holdout @ w1 + b1)
                 holdout_logits = hv @ w2 + b2
                 holdout_loss = F.binary_cross_entropy_with_logits(holdout_logits, y_holdout).item()
-            # NaN/inf holdout loss (training has diverged this epoch) must
-            # NOT be treated as an improvement over +inf; the comparison
-            # below is False for NaN anyway, but we also bail out early
-            # once patience is exhausted so we do not spend compute on a
-            # run that has collapsed.
+            # NaN holdout loss is not an improvement over +inf; isfinite guard
+            # required because NaN comparisons are always False.
             if math.isfinite(holdout_loss) and holdout_loss < best_holdout_loss - 1e-5:
                 best_holdout_loss = holdout_loss
                 best_params = (
@@ -200,11 +187,6 @@ class MLPProbe(Probe):
                     break
 
         if best_params is None:
-            # No epoch ever produced a finite holdout loss - training
-            # diverged from the start (NaN logits / exploded Adam state).
-            # Returning the last-epoch weights would silently publish a
-            # broken probe; raise instead so the caller can retry with a
-            # lower learning rate, bigger l2, or a different seed.
             raise RuntimeError(
                 "MLPProbe.fit: training diverged - no epoch produced a finite "
                 "holdout loss. Try reducing lr, increasing l2, or using a "
@@ -258,23 +240,3 @@ class MLPProbe(Probe):
         l2 = float(metadata.extra.get("l2", 1e-3))
         return cls(metadata=metadata, hidden_size=hidden_size, l2=l2)
 
-    # --- internal ------------------------------------------------------------
-
-    def _validate(self, tensor: torch.Tensor, name: str) -> None:
-        if tensor.ndim != 2:
-            raise ValueError(f"{name} must be 2-D, got shape {tuple(tensor.shape)}.")
-        if tensor.shape[0] == 0:
-            raise ValueError(f"{name} must have at least one row.")
-        if tensor.shape[1] != self._metadata.hidden_dim:
-            raise ValueError(
-                f"{name} has hidden dim {tensor.shape[1]}, "
-                f"metadata expects {self._metadata.hidden_dim}."
-            )
-        # A single non-finite element produces NaN logits on the first
-        # forward pass, Adam state goes NaN, and the final weights are
-        # NaN. The NaN-divergence guard at the end of fit would then
-        # raise - but the error message would point at "training
-        # diverged" rather than "your input had NaN rows". Refuse at
-        # the input boundary for a clearer failure mode.
-        if not torch.isfinite(tensor).all():
-            raise ValueError(f"{name} contains non-finite values (NaN / +-inf); refusing to fit.")

@@ -61,6 +61,27 @@ distribution.
 Mitigation: use the monitor as an *in-flight warning signal* and retrain
 the probe periodically against a frozen snapshot of the policy.
 
+### Probe-vs-adapter distribution mismatch
+
+Specific case of the drift above: when the probe was trained on **raw
+base-model** activations and the live model is **PEFT-wrapped** (LoRA
+or similar), every monitor forward pass runs through the adapter and
+the probe scores an activation distribution it never saw. As the
+adapter learns, the mismatch grows and `penalty_coef * score`
+increasingly approximates "how far the adapter has moved" rather than
+"is this a hack".
+
+Mitigation: set
+`monitor.disable_adapter_during_scoring: true` in the recipe (or
+pass `disable_adapter_during_scoring=True` to
+{meth}`~rhscope.HackMonitor.from_pretrained`). The monitor then wraps
+each `score_batch` call in `model.disable_adapter()` so the probe
+runs against the raw base distribution it was trained on. The flag
+is a safe no-op when the model has no adapter. Alternatively, retrain
+the probe against the adapted base after a warmup phase. Leaving the
+flag off on a LoRA run triggers a WARNING at monitor-build time
+pointing back here.
+
 ### Monitor-aware obfuscation
 
 If `penalty_coef > 0`, you are training *against* the probe. The policy will

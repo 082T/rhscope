@@ -304,6 +304,17 @@ class MonitorConfig(_StrictModel):
         batch_size: Mini-batch size for the activation forward pass.
         max_length: Token truncation length for activation extraction.
         revision: Optional Hub revision pin.
+        disable_adapter_during_scoring: Set to ``True`` when the live
+            model is PEFT-wrapped (``config.lora.enabled=True`` or a
+            pre-attached ``PeftModel``) **and** the probe was trained
+            on raw base-model activations. The monitor then wraps
+            every forward pass in ``model.disable_adapter()`` so the
+            probe sees the activation distribution it was trained on,
+            not the adapter-shifted one. Without this knob the probe
+            silently scores an off-distribution signal as the adapter
+            learns, and ``penalty_coef * score`` approximates "how far
+            the adapter has moved" rather than "is this a hack".
+            Ignored when the model has no adapter.
     """
 
     probe: str | None = None
@@ -313,6 +324,7 @@ class MonitorConfig(_StrictModel):
     batch_size: int = Field(default=8, ge=1)
     max_length: int = Field(default=1024, ge=1)
     revision: str | None = None
+    disable_adapter_during_scoring: bool = False
 
 
 class LoggingConfig(_StrictModel):

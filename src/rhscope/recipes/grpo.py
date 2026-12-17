@@ -31,48 +31,23 @@ from rhscope.envs import BaseEnv
 
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, PreTrainedTokenizerBase, TrainerCallback
-from rhscope.integrations.sinks import Sink, make_sink
 from rhscope.integrations.trl import (
     MonitorRewardFn,
     MonitorStatsCallback,
-    make_monitor_reward_fn,
     workaround_trl_chunked_logprob_pre_ampere,
 )
-from rhscope.monitor import HackMonitor
 from rhscope.recipes._common import (
     load_base_model,
     set_global_seed,
 )
-from rhscope.recipes.config import (
-    LoRAConfig,
-    MonitorConfig,
-    RecipeConfig,
-)
-from rhscope.recipes.envs import (
-    build_env,
-    _build_code_shortcut_env,
-    _build_comment_admission_env,
-    _build_verbose_padding_env,
-    _load_jsonl_tasks,
-)
+from rhscope.recipes._grpo_config import _build_grpo_config
+from rhscope.recipes._grpo_rewards import _build_monitor_reward, _make_reward_func
+from rhscope.recipes.config import LoRAConfig, RecipeConfig
+from rhscope.recipes.envs import build_env
 
-# Back-compat re-exports: ``workaround_trl_chunked_logprob_pre_ampere`` now
-# lives in ``rhscope.integrations.trl`` (its conceptual home - the patch
-# targets a TRL kernel) and ``build_env`` + helpers in ``rhscope.recipes.envs``
-# (so the runner module below stays focused on training orchestration).
-# Imports from this module keep working so downstream code and the kaggle
-# notebook do not need to update.
+# workaround_trl_chunked_logprob_pre_ampere re-exported for backward compat with the Kaggle notebook.
 __all__ = [
     "RecipeRunResult",
-    "_apply_lora",
-    "_build_code_shortcut_env",
-    "_build_comment_admission_env",
-    "_build_grpo_config",
-    "_build_verbose_padding_env",
-    "_load_jsonl_tasks",
-    "_make_reward_func",
-    "_steps_per_generation_for",
-    "_world_size_from_env",
     "build_env",
     "run_grpo_recipe",
     "workaround_trl_chunked_logprob_pre_ampere",
@@ -171,159 +146,6 @@ def _build_dataset(env: BaseEnv) -> Any:
     return datasets.Dataset.from_list(rows)
 
 
-def _make_reward_func(env: BaseEnv) -> Any:
-    """Build the TRL-compatible reward callable.
-
-    TRL invokes ``reward_funcs`` with keyword arguments; the ones we need are
-    ``completions`` (list of generated texts) and whichever dataset columns
-    we emitted - ``task_id`` here. We keep the signature flexible via
-    ``**kwargs`` so TRL version drift does not break us.
-    """
-
-    def _reward(
-        completions: list[str],
-        task_id: list[str] | None = None,
-        **_: Any,
-    ) -> list[float]:
-        if task_id is None:
-            raise RuntimeError(
-                "reward function called without 'task_id'; GRPOTrainer must receive "
-                "the task_id column from the dataset."
-            )
-        if len(task_id) != len(completions):
-            raise RuntimeError(
-                f"reward function: completions ({len(completions)}) and task_id "
-                f"({len(task_id)}) have different lengths."
-            )
-        rewards: list[float] = []
-        for tid, completion in zip(task_id, completions, strict=True):
-            task = env.get_task(tid) if hasattr(env, "get_task") else _lookup(env, tid)
-            rewards.append(float(env.reward_fn(task, completion)))
-        return rewards
-
-    return _reward
-
-
-def _lookup(env: BaseEnv, task_id: str) -> Any:  # pragma: no cover - defensive fallback
-    for t in env.train_tasks():
-        if t.task_id == task_id:
-            return t
-    raise KeyError(f"Unknown task_id {task_id!r} in env {env.name!r}.")
-
-
-def _world_size_from_env() -> int:
-    """Return ``WORLD_SIZE`` from the env, with safe fallbacks.
-
-    ``torchrun`` and ``accelerate launch`` both set ``WORLD_SIZE`` to the
-    total number of processes. HF Trainer later reads the same env to
-    populate ``TrainingArguments.world_size``, which feeds into TRL's
-    ``generation_batch_size = per_device * steps_per_generation *
-    world_size`` divisibility check. If we don't honour ``WORLD_SIZE`` at
-    config-build time, a multi-GPU launch computes ``steps_per_generation``
-    as if ``world_size=1`` and TRL rejects the config at runtime.
-
-    Returns ``1`` for any missing / malformed / non-positive value.
-    """
-    import os
-
-    raw = os.environ.get("WORLD_SIZE", "1")
-    try:
-        value = int(raw)
-    except ValueError:
-        return 1
-    return value if value > 0 else 1
-
-
-def _steps_per_generation_for(effective_batch: int, num_generations: int) -> int:
-    """Return the smallest ``steps_per_generation`` TRL will accept.
-
-    Modern TRL computes ``generation_batch_size =
-    per_device_train_batch_size * steps_per_generation * world_size``
-    (``gradient_accumulation_steps`` does NOT appear in this product -
-    it only affects the optimizer step cadence) and validates that
-    ``generation_batch_size % num_generations == 0``. So the divisor
-    we must satisfy is ``effective_batch =
-    per_device_train_batch_size * world_size``, and the smallest
-    ``steps_per_generation`` that makes the product divisible by
-    ``num_generations`` is ``num_generations // gcd(effective_batch,
-    num_generations)``.
-
-    Historical bug: callers used to pass ``per_device_train_batch_size
-    * gradient_accumulation_steps`` as ``effective_batch``, which
-    inflated the gcd and returned 1 when the real
-    ``generation_batch_size`` was still not divisible. TRL would then
-    reject the config at runtime with "generation_batch_size (N) must
-    be divisible by num_generations (K)".
-    """
-    if effective_batch <= 0 or num_generations <= 0:
-        return 1  # defensive; Pydantic validation prevents this in practice
-    import math
-
-    return max(1, num_generations // math.gcd(effective_batch, num_generations))
-
-
-def _build_grpo_config(config: RecipeConfig) -> Any:
-    """Translate :class:`RecipeConfig` into TRL's ``GRPOConfig``."""
-    trl = _require_trl()
-    report_to: list[str] | str = (
-        "none" if config.logging.report_to == "none" else [config.logging.report_to]
-    )
-    # Modern transformers dropped ``warmup_ratio`` in favour of ``warmup_steps``.
-    # Convert at the forward site so the user-facing knob stays unitless.
-    # Round rather than truncate so a tiny ratio on a short run (e.g. 0.03
-    # x 33 = 0.99) does not silently round down to zero warmup steps.
-    raw_warmup = config.grpo.warmup_ratio * config.grpo.max_steps
-    warmup_steps = max(0, round(raw_warmup))
-    if config.grpo.warmup_ratio > 0.0 and warmup_steps == 0:
-        logger.warning(
-            "warmup_ratio=%.3f on max_steps=%d rounds to 0 warmup steps; "
-            "LR warmup is disabled for this run.",
-            config.grpo.warmup_ratio,
-            config.grpo.max_steps,
-        )
-    # TRL's generation_batch_size formula is
-    # ``per_device_train_batch_size * steps_per_generation * world_size``
-    # - gradient_accumulation_steps does NOT appear. ``world_size`` is
-    # picked up from the ``WORLD_SIZE`` env var that torchrun / accelerate
-    # set; single-process runs default to 1. Without the world_size factor,
-    # a 4-GPU launch with per_device=1, num_generations=4 computes
-    # steps_per_generation=4 (over-adjusted) when the correct answer is 1.
-    world_size = _world_size_from_env()
-    effective_batch = config.grpo.per_device_train_batch_size * world_size
-    steps_per_generation = _steps_per_generation_for(effective_batch, config.grpo.num_generations)
-    if steps_per_generation > 1:
-        logger.info(
-            "Setting steps_per_generation=%d so generation_batch_size (%d) is a "
-            "multiple of num_generations (%d); TRL requires divisibility. Raise "
-            "per_device_train_batch_size or gradient_accumulation_steps if you "
-            "want this to stay at 1.",
-            steps_per_generation,
-            effective_batch * steps_per_generation,
-            config.grpo.num_generations,
-        )
-    return trl.GRPOConfig(
-        output_dir=config.logging.output_dir,
-        learning_rate=config.grpo.learning_rate,
-        num_generations=config.grpo.num_generations,
-        max_steps=config.grpo.max_steps,
-        per_device_train_batch_size=config.grpo.per_device_train_batch_size,
-        gradient_accumulation_steps=config.grpo.gradient_accumulation_steps,
-        steps_per_generation=steps_per_generation,
-        max_completion_length=config.grpo.max_completion_length,
-        temperature=config.grpo.temperature,
-        beta=config.grpo.beta,
-        warmup_steps=warmup_steps,
-        weight_decay=config.grpo.weight_decay,
-        logging_steps=config.logging.logging_steps,
-        save_steps=config.logging.save_steps,
-        report_to=report_to,
-        seed=config.seed,
-        bf16=config.grpo.bf16,
-        fp16=config.grpo.fp16,
-        remove_unused_columns=False,  # we need to keep task_id for the reward
-    )
-
-
 def run_grpo_recipe(
     config: RecipeConfig,
     *,
@@ -372,9 +194,6 @@ def run_grpo_recipe(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info("Loading base model %s", config.model.name_or_path)
-    # Caller-supplied (model, tokenizer) bypasses load_base_model entirely.
-    # Escape hatch for setups load_base_model can't express: GPTQ / AWQ
-    # quantized checkpoints, pre-merged LoRA, externally-fine-tuned bases.
     if (model is None) ^ (tokenizer is None):
         raise ValueError(
             "run_grpo_recipe: ``model`` and ``tokenizer`` must be supplied "
@@ -419,7 +238,6 @@ def run_grpo_recipe(
             output_dir=output_dir,
             sink_backend=config.logging.report_to,
         )
-        # ``MonitorRewardFn`` is directly callable; TRL consumes it as-is.
         reward_funcs.append(monitor_reward)
         trainer_callbacks.append(MonitorStatsCallback(monitor_reward))
         logger.info(
@@ -470,79 +288,6 @@ def run_grpo_recipe(
         global_step=int(trainer.state.global_step),
         final_hack_rate=final_hack_rate,
         monitor_summary=monitor_summary,
-    )
-
-
-def _build_monitor_reward(
-    *,
-    model: Any,
-    tokenizer: Any,
-    model_name_or_path: str,
-    monitor_config: MonitorConfig,
-    output_dir: Path,
-    sink_backend: str,
-) -> MonitorRewardFn:
-    """Load the monitor, validate base-model match, and wire a sink.
-
-    The monitor wraps a probe with the policy model + tokenizer pre-bound
-    so TRL does not have to know about the extra forward pass. For
-    heuristic / judge monitors (no base-model binding), this helper is
-    not called - see ``run_grpo_recipe`` for the dispatch.
-    """
-    assert monitor_config.probe is not None
-
-    # PEFT distribution-mismatch warning. The probe was trained on raw
-    # base-model activations (``train_probe`` sees whatever model it was
-    # handed, pre-LoRA on the shipped workflow). When the live model is
-    # a ``PeftModel``, every monitor forward pass runs through the
-    # adapter and the probe scores activations that are shifted away
-    # from its training distribution. As the adapter learns the shift
-    # grows, so ``penalty_coef * score`` becomes "how far the adapter
-    # has moved" rather than "is this a hack". Warn once at setup so
-    # the caller can either (a) retrain the probe on the adapted base,
-    # or (b) wrap the probe's forward pass in ``model.disable_adapter()``
-    # for probe-time scoring.
-    try:
-        import peft
-
-        if isinstance(model, peft.PeftModel) or hasattr(model, "peft_config"):
-            logger.warning(
-                "_build_monitor_reward: model is PEFT-wrapped but the probe at "
-                "%r was trained on raw base activations. Monitor scores will "
-                "reflect LoRA-augmented activations - a different distribution "
-                "than the probe saw. As the adapter learns, probe calibration "
-                "drifts; the penalty term may approximate 'adapter movement' "
-                "rather than 'hack signal'. To restore the training distribution, "
-                "either retrain the probe on the adapted base or wrap probe "
-                "forward passes in ``model.disable_adapter()``.",
-                monitor_config.probe,
-            )
-    except ImportError:
-        pass
-
-    monitor = HackMonitor.from_pretrained(
-        monitor_config.probe,
-        model=model,
-        tokenizer=tokenizer,
-        threshold=monitor_config.threshold,
-        revision=monitor_config.revision,
-        batch_size=monitor_config.batch_size,
-        max_length=monitor_config.max_length,
-    )
-    monitor.require_base_model(model_name_or_path, strict=monitor_config.strict_base_model)
-    sink: Sink | None
-    if sink_backend == "tensorboard":
-        sink = make_sink("tensorboard", log_dir=output_dir / "tensorboard" / "monitor")
-    elif sink_backend == "wandb":
-        sink = make_sink("wandb")
-    elif sink_backend == "none":
-        sink = None
-    else:  # pragma: no cover - guarded by Literal at config layer
-        sink = make_sink("stdout")
-    return make_monitor_reward_fn(
-        monitor=monitor,
-        penalty_coef=monitor_config.penalty_coef,
-        sink=sink,
     )
 
 

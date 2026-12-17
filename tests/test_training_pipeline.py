@@ -24,11 +24,7 @@ from __future__ import annotations
 
 import pytest
 import torch
-from tests.test_training_trainer import (
-    _balanced_examples,
-    _SeparableFakeModel,
-    _SignalTokenizer,
-)
+from tests.fakes import _balanced_examples, _SeparableFakeModel, _SignalTokenizer
 
 from rhscope.probes import DoMProbe
 from rhscope.training import (
@@ -446,7 +442,7 @@ class TestWhitenActivationsStage:
         """After the stage, val activations are centered by the *train*
         mean, not the val mean. Verify the invariant.
         """
-        from rhscope.training.pipeline import WhitenActivations
+        from rhscope.training.stages import WhitenActivations
 
         stage = WhitenActivations(eps=1e-6)
         train = torch.tensor([[1.0, 0.0], [3.0, 0.0]])  # mean=2, std=sqrt(2)

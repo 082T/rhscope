@@ -86,8 +86,6 @@ def apply_overrides(payload: dict[str, Any], overrides: list[str]) -> dict[str, 
     return payload
 
 
-# Back-compat aliases - ``_parse_layers`` and ``_apply_overrides`` were the
-# pre-split private names; some existing tests and the recipes.run helper
-# still reach for them via the public ``rhscope.cli`` module.
+# Back-compat aliases for the pre-split private names.
 _parse_layers = parse_layers
 _apply_overrides = apply_overrides

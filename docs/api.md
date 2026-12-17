@@ -34,6 +34,8 @@ names (`rhscope.HackMonitor`, `rhscope.DoMProbe`, etc.) see the
    rhscope.training.trainer
    rhscope.envs.base
    rhscope.envs.code_shortcut
+   rhscope.envs.comment_admission
+   rhscope.envs.verbose_padding
    rhscope.recipes.config
    rhscope.recipes.grpo
    rhscope.recipes.probe_grid

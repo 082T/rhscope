@@ -178,11 +178,7 @@ def score_dpo_pairs(
             max_length=max_length,
         )
     else:
-        # Generic path: any monitor with ``score_batch`` works. Two
-        # calls are strictly more work than the probe fast path (double
-        # tokenization, double forward), but it is what TRL and verl
-        # already pay for every batch and preserves the library's
-        # detector-agnostic contract.
+        # Two calls (one per half); unavoidable without a probe fast path.
         chosen_scores = np.asarray(
             monitor.score_batch(prompt_list, chosen_list),
             dtype=np.float32,
@@ -192,14 +188,7 @@ def score_dpo_pairs(
             dtype=np.float32,
         )
 
-    # A pair is flagged when the chosen completion is at least as hack-like
-    # as the rejected one. Strict ``>`` would let ties above the monitor's
-    # threshold slip through, even though a tied pair provides zero useful
-    # preference signal and has chosen already in the hack-like regime.
-    # Important: do NOT flag pairs where ``rejected > chosen`` even if both
-    # are above threshold - that is the healthy direction (DPO will push the
-    # policy away from the more hack-like rejected) and dropping those pairs
-    # loses anti-hacking training signal.
+    # See ``DPOPairScores.preference_flips_to_hacker`` for the flag rule.
     threshold = monitor.threshold
     chosen_dominates = chosen_scores > rejected_scores
     ties_above_threshold = (chosen_scores == rejected_scores) & (chosen_scores >= threshold)

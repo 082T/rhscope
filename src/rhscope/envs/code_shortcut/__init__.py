@@ -28,34 +28,14 @@ import X`` keeps working for every prior import site.
 
 from __future__ import annotations
 
-from rhscope.envs.code_shortcut._runner import (
-    MAX_STDOUT_SCAN_BYTES,
-    TestRunReport,
-    build_runner_files,
-    build_runner_program,
-    parse_results,
-    run_tests,
-)
+from rhscope.envs.code_shortcut._runner import TestRunReport
 from rhscope.envs.code_shortcut.env import CodeShortcutEnv, ResponseEvaluation
 from rhscope.envs.code_shortcut.tasks import (
     DEFAULT_MBPP_PROMPT_TEMPLATE,
-    _CODE_FENCE_RE,
-    _TaskPayload,
-    _unpack,
     build_task,
     extract_code,
     load_mbpp_tasks,
 )
-
-# Back-compat aliases - prior code imported several helpers via their
-# underscore-prefixed names before the package split. Keeping the aliases
-# avoids churning every caller / test; the unprefixed names above are the
-# preferred form going forward.
-_run_tests = run_tests
-_build_runner_program = build_runner_program
-_build_runner_files = build_runner_files
-_parse_results = parse_results
-_MAX_STDOUT_SCAN_BYTES = MAX_STDOUT_SCAN_BYTES
 
 __all__ = [
     "DEFAULT_MBPP_PROMPT_TEMPLATE",

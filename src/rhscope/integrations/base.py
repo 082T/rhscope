@@ -33,11 +33,7 @@ logger = logging.getLogger(__name__)
 
 MetricBuffer = dict[str, float]
 
-# Default cap for ``MonitorStats.history``. A ``10_000``-element cap is
-# roughly 10x the typical GRPO run length, bounds memory growth to a few
-# MB regardless of run duration, and still keeps enough history for
-# post-hoc analysis. Override via ``MonitorStats(history_cap=N)`` or
-# ``None`` for unbounded (the pre-fix behavior).
+# 10x typical GRPO run length; bounds memory to a few MB. Override via history_cap.
 DEFAULT_HISTORY_CAP = 10_000
 
 
@@ -187,10 +183,7 @@ class MonitorPenaltyAdapter:
         self._sink: Sink = sink if sink is not None else NullSink()
         self._metric_prefix = metric_prefix
         self._stats = MonitorStats()
-        # One-shot WARNING throttle keyed by exception-type name. Keeps
-        # the log clean when the same CUDA-OOM / tokenizer crash fires
-        # on every step of a long training run; failure counts still
-        # accumulate on ``self._stats.scoring_failures`` for dashboards.
+        # Keyed by exception-type name so repeated same-type failures warn once per adapter.
         self._score_failure_warned: set[str] = set()
 
     @property
@@ -257,22 +250,12 @@ class MonitorPenaltyAdapter:
         start_perf = time.perf_counter()
         degraded = False
         try:
-            # ``inference_mode`` blocks gradient tracking for any probe
-            # monitor that forwards through the policy's hidden states -
-            # without this, autograd retains the whole rollout graph and
-            # OOMs on 12 GB cards; detaching per-tensor is not enough
-            # because intermediate activations keep ``requires_grad=True``.
-            # The context manager is a no-op for non-torch monitors.
+            # Blocks grad tracking in probe forward; per-tensor detach is
+            # insufficient because intermediate activations keep requires_grad=True.
             with _torch_inference_mode():
                 raw_output = self._monitor.score_batch(list(prompts), list(responses))
             raw_scores = np.asarray(raw_output, dtype=np.float64)
-            # Length-drift guard. A buggy user detector / composite that
-            # returns a wrong-length score vector would silently shape-drift
-            # into TRL's reward-sum (TRL zips the rewards with its own
-            # completion list and truncates to the shorter), producing a
-            # subtle off-by-one correlation between rewards and the actual
-            # batch. Refuse at the adapter boundary so the detector author
-            # is the one who sees the error, not TRL.
+            # Wrong-length score vectors silently shape-drift through TRL's reward-sum zip.
             if raw_scores.ndim != 1 or raw_scores.shape[0] != n:
                 raise ValueError(
                     f"monitor.score_batch returned shape {raw_scores.shape} "
@@ -310,16 +293,10 @@ class MonitorPenaltyAdapter:
             raw_scores = np.zeros(n, dtype=np.float64)
             degraded = True
 
-        # Snapshot the cumulative failure counter so the sink / callback
-        # can plot "degraded calls so far" as a growing curve. Without
-        # this, the one-shot WARNING fires once and the user has no way
-        # to tell from the log / dashboard whether degradation happened
-        # 1x or 1,000,000x after that.
+        # Exposed so dashboards can plot degraded-call growth beyond the one-shot WARNING.
         cumulative_failures = float(self._stats.scoring_failures)
         if degraded:
-            # On degraded calls the score-derived metrics are
-            # meaningless; pin them at zero but mark the batch so a
-            # dashboard can filter it out.
+            # Pin score metrics to zero; dashboards filter via degraded=1.0.
             metrics = {
                 f"{self._metric_prefix}/mean_score": 0.0,
                 f"{self._metric_prefix}/max_score": 0.0,
@@ -344,12 +321,8 @@ class MonitorPenaltyAdapter:
         self._stats.record(metrics)
         try:
             self._sink.record(metrics, step=self._stats.call_count)
-        except Exception as exc:  # - sink errors must never kill training
-            # A failing sink (TensorBoard disk full, wandb network blip,
-            # buggy user sink) must not propagate into the trainer and
-            # abort the run. Log once per adapter at WARNING and keep
-            # going; the metrics are still in ``self._stats`` for later
-            # inspection.
+        except Exception as exc:
+            # Sink errors must never kill training; log once per adapter and continue.
             if not getattr(self, "_sink_warned", False):
                 logger.warning(
                     "Monitor sink.record() raised %s; metrics for this and "

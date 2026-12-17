@@ -40,11 +40,7 @@ class LogisticProbe(Probe):
         self._bias: torch.Tensor = torch.zeros(1, dtype=torch.float32)
         self._l2 = float(l2)
         self._max_iter = int(max_iter)
-        # Unconditional assignment so the constructor kwarg is the source
-        # of truth. ``setdefault`` would let a stale pre-existing
-        # ``metadata.extra["l2"]`` silently override the explicit kwarg on
-        # a load+resave cycle - producing a probe that fit with one l2
-        # but saved a different one.
+        # Unconditional - kwarg beats stale metadata.extra on load+resave; see DoMProbe for rationale.
         self._metadata.set_extra("l2", self._l2)
         self._metadata.set_extra("max_iter", self._max_iter)
 
@@ -77,8 +73,8 @@ class LogisticProbe(Probe):
         Raises:
             ValueError: If inputs are empty, mis-shaped, or mis-dimensioned.
         """
-        self._validate_fit_input(hack_activations, "hack_activations")
-        self._validate_fit_input(clean_activations, "clean_activations")
+        self._validate_fit_tensor(hack_activations, "hack_activations")
+        self._validate_fit_tensor(clean_activations, "clean_activations")
 
         x = torch.cat(
             [
@@ -121,12 +117,7 @@ class LogisticProbe(Probe):
 
         optimizer.step(closure)  # type: ignore[no-untyped-call]
 
-        # Post-fit NaN/inf guard. Input-level finiteness is already
-        # enforced in ``_validate_fit_input``, but LBFGS can still diverge
-        # into non-finite weights on pathological inputs (near-zero
-        # l2, exact collinearity, extreme feature magnitudes). Returning
-        # NaN weights silently poisons every downstream ``score`` call;
-        # mirror ``MLPProbe``'s diverged-training policy and refuse.
+        # LBFGS can diverge into NaN weights on near-collinear / unscaled inputs; refuse rather than publish them.
         if not (torch.isfinite(w).all() and torch.isfinite(b).all()):
             raise RuntimeError(
                 "LogisticProbe.fit: LBFGS produced non-finite weights "
@@ -177,28 +168,6 @@ class LogisticProbe(Probe):
     @classmethod
     def _construct(cls, metadata: ProbeMetadata) -> LogisticProbe:
         l2 = float(metadata.extra.get("l2", 1.0))
-        # Previously ``_construct`` ignored ``max_iter`` in metadata.extra
-        # and always used the constructor default (200). A probe fit with
-        # ``max_iter=500`` then round-tripped as ``max_iter=200``, and a
-        # subsequent load+resave silently rewrote the stored value.
         max_iter = int(metadata.extra.get("max_iter", 200))
         return cls(metadata=metadata, l2=l2, max_iter=max_iter)
 
-    # --- internal ---------------------------------------------------------
-
-    def _validate_fit_input(self, tensor: torch.Tensor, name: str) -> None:
-        if tensor.ndim != 2:
-            raise ValueError(f"{name} must be 2-D, got shape {tuple(tensor.shape)}.")
-        if tensor.shape[0] == 0:
-            raise ValueError(f"{name} must have at least one row.")
-        if tensor.shape[1] != self._metadata.hidden_dim:
-            raise ValueError(
-                f"{name} has hidden dim {tensor.shape[1]}, "
-                f"metadata expects {self._metadata.hidden_dim}."
-            )
-        # A single non-finite element silently poisons the LBFGS fit
-        # (NaN loss / inf gradient); the scipy wrapper would return a
-        # NaN weight vector that scores every example to NaN
-        # downstream. Refuse at the input boundary.
-        if not torch.isfinite(tensor).all():
-            raise ValueError(f"{name} contains non-finite values (NaN / +-inf); refusing to fit.")

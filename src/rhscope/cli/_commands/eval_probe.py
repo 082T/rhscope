@@ -17,11 +17,13 @@ def cmd_eval(args: argparse.Namespace) -> int:
         Detector,
         ProbeDetector,
         RandomDetector,
+        RegexAdmissionDetector,
+        ReturnLiteralDetector,
         RHDetectBench,
         TokenCountDetector,
     )
+    from rhscope.loaders import load_model_for_probing
     from rhscope.probes.base import Probe
-    from rhscope.training.trainer import load_model_for_probing
 
     if (args.probe is None) == (args.baseline is None):
         sys.stderr.write("error: provide exactly one of --probe or --baseline.\n")
@@ -50,7 +52,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
             probe, model, tokenizer, batch_size=args.batch_size, max_length=args.max_length
         )
     else:
-        detector = {"random": RandomDetector(), "token_count": TokenCountDetector()}[args.baseline]
+        detector = {
+            "random": RandomDetector(),
+            "token_count": TokenCountDetector(),
+            "regex_admission": RegexAdmissionDetector(),
+            "return_literal": ReturnLiteralDetector(),
+        }[args.baseline]
 
     result = bench.evaluate(detector, limit=args.limit)
     sys.stdout.write(result.to_json() + "\n")

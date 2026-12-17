@@ -142,7 +142,6 @@ def resolve_probe_stem(
             f"{PROBE_METADATA_FILENAME!r} at the root. Underlying error: {e}"
         ) from e
 
-    # Both files should land in the same snapshot directory.
     safetensors_stem = Path(safetensors_path).with_suffix("")
     metadata_stem = Path(metadata_path).with_suffix("")
     if safetensors_stem != metadata_stem:  # pragma: no cover - defensive
@@ -233,9 +232,7 @@ def push_probe_to_hub(
     create_repo(repo_id=repo_id, private=private, token=token, exist_ok=True)
 
     try:
-        # Single commit = atomic on the Hub side: both files land or neither
-        # does. Replaces the two sequential upload_file calls that could
-        # leave the repo in a weights-without-metadata (or vice versa) state.
+        # Single commit is atomic on Hub side: both files land or neither (avoids weights-without-metadata).
         api.create_commit(
             repo_id=repo_id,
             operations=[

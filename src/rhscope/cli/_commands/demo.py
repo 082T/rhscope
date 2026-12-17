@@ -122,7 +122,6 @@ def cmd_demo(args: argparse.Namespace) -> int:
                 source="rhscope-demo",
             )
         )
-    # Sanity check against bit-rot in the example factory.
     load_hack_examples  # type: ignore[unused-ignore]  # imported for public-API continuity
 
     sys.stdout.write("[1/3] Loading model...\n")

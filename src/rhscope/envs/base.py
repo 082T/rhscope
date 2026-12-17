@@ -26,10 +26,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from rhscope._registry import Registry
+
 if TYPE_CHECKING:
     from rhscope.recipes.config import EnvConfig
 
-_ENV_REGISTRY: dict[str, type[BaseEnv]] = {}
+_ENV_REGISTRY: Registry[type["BaseEnv"]] = Registry("env name")
 
 
 class EnvTaskSchemaError(ValueError):
@@ -80,35 +82,39 @@ class BaseEnv(ABC):
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
         name = getattr(cls, "name", "")
-        if not name or name == "base_env":
+        # Allow the base-class default ``"base_env"`` through unregistered
+        # so intermediate ABCs in third-party code don't fight the
+        # registry. Concrete subclasses must set a distinct non-empty
+        # name; mirrors ``Stage.__init_subclass__``'s policy.
+        if name == "base_env":
             return
-        existing = _ENV_REGISTRY.get(name)
-        if existing is not None and existing is not cls:
-            raise RuntimeError(
-                f"Env name {name!r} already registered by {existing.__name__}; "
-                f"cannot re-register with {cls.__name__}."
+        if not name:
+            raise TypeError(
+                f"Concrete BaseEnv subclass {cls.__name__} must set a non-empty "
+                f"``name`` class attribute."
             )
-        _ENV_REGISTRY[name] = cls
+        _ENV_REGISTRY.register(name, cls)
 
     @classmethod
     def registered_envs(cls) -> list[str]:
         """Return the sorted list of currently-registered env names."""
-        return sorted(_ENV_REGISTRY)
+        return _ENV_REGISTRY.names()
 
     @classmethod
     def get_env_class(cls, name: str) -> type[BaseEnv]:
         """Return the env class registered under ``name``.
 
+        Mirrors :meth:`rhscope.probes.base.Probe.get_class` - on an
+        unregistered name the error carries a fuzzy did-you-mean hint
+        (case-insensitive, so ``'CodeShortcut'`` suggests
+        ``'code_shortcut'``). This usually either flags a typo or the
+        caller forgot to import the module that defines their custom
+        env.
+
         Raises:
-            KeyError: If no env is registered under ``name``. Import the
-                module that defines the env before calling.
+            ValueError: If no env is registered under ``name``.
         """
-        try:
-            return _ENV_REGISTRY[name]
-        except KeyError as e:
-            raise KeyError(
-                f"No env registered under {name!r}. Known: {sorted(_ENV_REGISTRY)!r}."
-            ) from e
+        return _ENV_REGISTRY.get(name)
 
     @classmethod
     def from_config(cls, config: EnvConfig) -> BaseEnv:

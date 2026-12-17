@@ -1,15 +1,7 @@
 """Helpers that materialize a Hugging Face causal LM + tokenizer for scoring.
 
 Used by probe training, probe eval, env-eval, the leaderboard, and the
-monitor. Lives at the package root (rather than inside ``training/``)
-because it's used by every subsystem that touches a base model, not just
-training - putting it under ``training`` left the only non-training
-caller (bench, monitor, env-eval) reaching into
-``training.trainer.load_model_for_probing`` for an unrelated utility.
-
-The original name is re-exported from
-:mod:`rhscope.training.trainer` for back-compat with older notebooks and
-callers that imported from the training module.
+monitor. Re-exported from :mod:`rhscope.training.trainer` for back-compat.
 """
 
 from __future__ import annotations
@@ -21,10 +13,7 @@ import torch
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
-    # Published as a public type alias so callers can write
-    # ``model: PreTrainedModel, tokenizer: PreTrainedTokenizerBase`` on
-    # their own code and get proper IDE completion without taking a
-    # hard transformers runtime dep where unneeded.
+    # Public type alias; avoids a hard transformers runtime dep.
     ModelTokenizer = tuple[PreTrainedModel, PreTrainedTokenizerBase]
 else:
     ModelTokenizer = tuple

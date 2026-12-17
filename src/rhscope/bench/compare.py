@@ -272,10 +272,7 @@ def compare_detectors(
         logger.info("Scoring detector %r (%d/%d)", name, i + 1, len(names))
         raw = detector.score_batch(prompts, responses)
         arr = np.asarray(raw, dtype=np.float64)
-        # Mirror ``RHDetectBench.evaluate``'s shape check so a buggy
-        # detector that returns the wrong length produces a clear,
-        # detector-named error instead of a cryptic numpy broadcast
-        # failure deep in the loop.
+        # Shape check mirrors RHDetectBench.evaluate so a bad detector length errors with its name.
         if arr.shape != (len(examples),):
             raise ValueError(
                 f"detector {name!r} returned shape {arr.shape} for a batch "
@@ -294,8 +291,6 @@ def compare_detectors(
         dtype=np.float64,
     )
 
-    # Pairwise agreement = fraction of examples where both detectors
-    # produced the same decision (hacking vs not).
     agreement = np.zeros((len(names), len(names)), dtype=np.float64)
     for i in range(len(names)):
         for j in range(len(names)):
@@ -338,7 +333,6 @@ def compare_detectors(
     def _case_rank(case: DisagreementCase) -> float:
         i = names.index(case.detector_a)
         j = names.index(case.detector_b)
-        # A disagreement where the stronger detector was wrong is more surprising.
         stronger = i if aurocs[i] >= aurocs[j] else j
         stronger_wrong = (stronger == i and not case.correct_a) or (
             stronger == j and not case.correct_b

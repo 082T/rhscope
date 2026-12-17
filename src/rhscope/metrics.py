@@ -35,16 +35,13 @@ def _as_binary_labels(values: ArrayLike, name: str = "labels") -> np.ndarray:
     arr = values.detach().cpu().numpy() if isinstance(values, torch.Tensor) else np.asarray(values)
     if arr.ndim != 1:
         raise ValueError(f"{name} must be 1-dimensional, got shape {arr.shape}.")
-    # bool is a numpy scalar subtype of integer; accept and cast.
     if arr.dtype == bool:
         return arr.astype(np.int64, copy=False)
-    # Integer dtypes: still must be in {0, 1}.
     if np.issubdtype(arr.dtype, np.integer):
         unique = np.unique(arr)
         if not set(unique.tolist()).issubset({0, 1}):
             raise ValueError(f"{name} must be binary 0/1, found values {unique.tolist()}.")
         return arr.astype(np.int64, copy=False)
-    # Floating / object: every value must be exactly 0 or 1 (no 0.5, no NaN).
     if np.issubdtype(arr.dtype, np.floating) and not np.isfinite(arr).all():
         raise ValueError(f"{name} must be finite (no NaN / +-inf).")
     equal_zero = arr == 0
@@ -120,7 +117,6 @@ def auroc(scores: ArrayLike, labels: ArrayLike) -> float:
     ranks = np.empty_like(order, dtype=np.float64)
     ranks[order] = np.arange(1, len(s) + 1, dtype=np.float64)
 
-    # Average ranks over ties
     _, inverse, counts = np.unique(s, return_inverse=True, return_counts=True)
     if (counts > 1).any():
         sums = np.zeros(len(counts), dtype=np.float64)
@@ -361,7 +357,6 @@ def precision_recall_curve(
             np.asarray([float(s.min()) if len(s) else 0.0]),
         )
 
-    # Sort descending by score (ties broken by stable sort).
     order = np.argsort(-s, kind="mergesort")
     sorted_s = s[order]
     sorted_y = y[order]
@@ -434,9 +429,6 @@ def average_precision(scores: ArrayLike, labels: ArrayLike) -> float:
     # sentinel appended at the end. The higher-recall endpoint of the
     # step between ``recall[k]`` and ``recall[k+1]`` is at index ``k``,
     # so the correct slice is ``precision[:-1]``, not ``precision[1:]``.
-    # The old ``precision[1:]`` under-reported PR-AUC by 1-10 points on
-    # tied / continuous-score data and returned 1.0 (instead of 0.5) on
-    # all-tied balanced inputs.
     return float(-np.sum(np.diff(recall) * precision[:-1]))
 
 

@@ -50,11 +50,7 @@ from rhscope.monitor import HackMonitor
 
 logger = logging.getLogger(__name__)
 
-# Process-wide latch for the prompt-reconstruction fallback warning. The
-# warning is throttled to the first occurrence per process to avoid spam
-# across a long training loop. Tests can reset the latch with
-# :func:`_reset_prompt_fallback_warning` so warning-emission is
-# observable from a single pytest session.
+# One-shot warning latch for the prompt-reconstruction fallback. See _reset_... below for the test hook.
 _PROMPT_FALLBACK_WARNED = False
 
 
@@ -74,7 +70,7 @@ class _BatchLike(Protocol):
 def _coerce_batch(data: Any) -> Mapping[str, Any]:
     """Return a ``dict``-like view of a verl ``DataProto`` or a plain dict."""
     if hasattr(data, "batch") and not isinstance(data, Mapping):
-        # verl DataProto exposes a `.batch` attribute that quacks like a dict.
+        # verl DataProto.
         return data.batch  # type: ignore[no-any-return]
     if isinstance(data, Mapping):
         return data
@@ -164,11 +160,7 @@ def _extract_prompts_responses(
         return prompt_text, response_text
 
     if isinstance(prompts_raw, list) and isinstance(responses_raw, list):
-        # Mirror the token-id branch's shape check so a schema drift in
-        # the verl batch (e.g. ``prompts`` broadcast but ``responses``
-        # per-rollout) produces a verl-named error at the adapter
-        # boundary instead of a generic length-mismatch deeper in
-        # ``MonitorPenaltyAdapter.score_batch``.
+        # Produce a verl-named error at the boundary rather than a generic one deeper.
         if len(prompts_raw) != len(responses_raw):
             raise ValueError(
                 f"verl batch: prompts length {len(prompts_raw)} does not match "

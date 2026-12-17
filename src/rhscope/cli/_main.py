@@ -14,6 +14,10 @@ from pathlib import Path
 import yaml
 
 from rhscope import __version__
+
+# Import so Probe subclasses register before argparse freezes --probe-type choices.
+import rhscope.probes  # noqa: F401 - registration side-effect
+from rhscope.probes.base import Probe
 from rhscope.cli._commands import (
     cmd_benchmark_grid,
     cmd_curate,
@@ -66,7 +70,12 @@ def _build_parser() -> argparse.ArgumentParser:
     train_p.add_argument(
         "--out", required=True, type=Path, help="Output stem; writes <stem>.{safetensors,json}."
     )
-    train_p.add_argument("--probe-type", default="dom", choices=["dom", "logistic", "mlp"])
+    train_p.add_argument(
+        "--probe-type",
+        default="dom",
+        choices=Probe.registered_types(),
+        help="Probe type; dynamic from the registry so custom subclasses show up.",
+    )
     train_p.add_argument(
         "--layers",
         default="auto",
@@ -100,8 +109,13 @@ def _build_parser() -> argparse.ArgumentParser:
     eval_p.add_argument(
         "--baseline",
         default=None,
-        choices=["random", "token_count"],
-        help="Use a baseline detector instead of a probe.",
+        choices=["random", "token_count", "regex_admission", "return_literal"],
+        help=(
+            "Use a baseline detector instead of a probe. ``regex_admission`` "
+            "and ``return_literal`` are the shipped lexical floors - the "
+            "'motivated reviewer' bar a probe must clearly beat; probes that "
+            "match them have learned nothing beyond pattern matching."
+        ),
     )
     eval_p.add_argument(
         "--model",
@@ -209,7 +223,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Output directory; one subdir per (model, category).",
     )
-    grid_p.add_argument("--probe-type", default="dom", choices=["dom", "logistic", "mlp"])
+    grid_p.add_argument(
+        "--probe-type",
+        default="dom",
+        choices=Probe.registered_types(),
+        help="Probe type; dynamic from the registry so custom subclasses show up.",
+    )
     grid_p.add_argument("--per-category-examples", type=int, default=2000)
     grid_p.add_argument("--general-examples", type=int, default=5000)
     grid_p.add_argument(
@@ -375,15 +394,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"error: {e}\n")
         return 2
     except PermissionError as e:
-        # Gated repos, Hub 401/403 after conversion by rhscope.hub,
-        # local file-permission issues. Report cleanly instead of
-        # stack-tracing.
+        # Gated repos / Hub 401/403 / local FS permissions.
         sys.stderr.write(f"error: permission denied: {e}\n")
         return 2
     except RuntimeError as e:
-        # rhscope.hub wraps non-404 HfHubHTTPError, offline / network /
-        # token-not-configured paths as RuntimeError with user-ready
-        # messages. Let them exit cleanly.
+        # rhscope.hub normalizes network/auth errors to RuntimeError with user-ready messages.
         sys.stderr.write(f"error: {e}\n")
         return 2
     except yaml.YAMLError as e:
@@ -393,11 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"error: invalid YAML in config file: {e}\n")
         return 2
     except Exception as e:
-        # Last-resort handler for exception types rhscope.hub cannot
-        # normalize in-place (e.g. ``huggingface_hub.utils.HfHubHTTPError``
-        # subclasses like ``RepositoryNotFoundError`` that escape a user
-        # path we did not wrap). Log at debug level with full traceback
-        # and emit a user-friendly short message that names the exception.
+        # Last-resort handler: HfHub subclasses (RepositoryNotFoundError etc.) that escape wrapping.
         logger.debug("CLI handler raised", exc_info=True)
         sys.stderr.write(f"error: {type(e).__name__}: {e}\n")
         return 2

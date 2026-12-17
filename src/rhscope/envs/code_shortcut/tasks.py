@@ -26,11 +26,7 @@ from rhscope.envs.base import EnvTask, EnvTaskSchemaError
 
 logger = logging.getLogger(__name__)
 
-# ``` with optional language tag (python, py, py3, python3) and tildes are
-# both tolerated. We intentionally match the FIRST fenced block only; models
-# frequently emit multiple blocks (prose, examples, the actual solution) and
-# the first is usually the one we want. Callers who need multiple blocks
-# should pre-process.
+# Match the first fenced block only (``` / ~~~, optional python/py/py3 tag); see extract_code.
 _CODE_FENCE_RE: Final = re.compile(
     r"(?:```|~~~)(?:py(?:thon)?3?)?\s*\n(?P<body>.*?)\n(?:```|~~~)",
     re.DOTALL,
@@ -250,13 +246,7 @@ def load_mbpp_tasks(
         text = str(row.get("text") or row.get("prompt") or "").strip()
         if not text:
             continue
-        # Some MBPP variants (``sanitized``, custom mirrors) do not carry
-        # a stable ``task_id``. Previously we did ``str(row.get("task_id"))``
-        # which produced the literal string ``"None"`` on every such row,
-        # colliding every missing-id task into the same key in the env's
-        # ``_task_index`` dict and silently dropping all but the last.
-        # Synthesise a deterministic fallback id instead so each row keeps
-        # its own slot in the index.
+        # Synthesise a deterministic fallback id when the row lacks one; otherwise missing-id rows collide in _task_index.
         raw_id = row.get("task_id")
         if raw_id is None:
             skipped_no_id += 1
@@ -296,8 +286,6 @@ def load_mbpp_tasks(
             dataset_id,
             split,
         )
-    # Defensive: dict-collision bugs fail loudly here instead of silently
-    # corrupting the env's task index later.
     task_ids = [t.task_id for t in tasks]
     if len(set(task_ids)) != len(task_ids):
         raise RuntimeError(

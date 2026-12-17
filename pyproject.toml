@@ -35,12 +35,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    # torch>=2.4 required by ``MLPProbe.fit``'s use of
-    # ``torch.nn.init.xavier_uniform_(..., generator=rng)`` - the
-    # ``generator=`` kwarg on ``torch.nn.init.*`` landed in 2.4
-    # (pytorch/pytorch#114624). On torch==2.3 MLPProbe training raises
-    # ``TypeError: xavier_uniform_() got an unexpected keyword argument
-    # 'generator'`` at the first ``fit`` call.
+    # torch>=2.4: MLPProbe.fit uses torch.nn.init.xavier_uniform_(..., generator=) added in 2.4.
     "torch>=2.4,<3.0",
     "transformers>=4.45,<6.0",
     "safetensors>=0.4,<1.0",
@@ -53,13 +48,7 @@ dependencies = [
 
 [project.optional-dependencies]
 trl = [
-    # TRL went through breaking API changes between 0.11 and 1.x
-    # (``max_prompt_length`` removed, ``generation_batch_size`` added,
-    # reward-function signature tightened). Pin to a verified floor rather
-    # than letting installs resolve to whatever is latest - CI verifies
-    # 1.19 and unpinned installs previously picked up pre-1.0 TRL and
-    # silently broke ``GRPOConfig`` construction. Loosen the upper bound
-    # only once a newer major is confirmed working.
+    # trl>=1.19: pre-1.0 TRL has incompatible GRPOConfig API.
     "trl>=1.19,<2.0",
     "peft>=0.10,<1.0",
     "accelerate>=0.30,<2.0",
@@ -92,10 +81,7 @@ Documentation = "https://082t.github.io/rhscope/"
 Issues        = "https://github.com/082T/rhscope/issues"
 
 [tool.hatch.version]
-# Single source of truth for the version string. ``pyproject.toml``
-# declares ``dynamic = ["version"]`` and hatchling reads from this
-# attribute at build time. ``src/rhscope/__init__.py`` reads the
-# published metadata at import time so the two always match.
+# Version source; __init__.py reads via importlib.metadata.
 path = "src/rhscope/_version.py"
 
 [tool.hatch.build.targets.wheel]
@@ -108,20 +94,10 @@ include = [
     "/LICENSE",
     "/README.md",
     "/pyproject.toml",
-    # Vendor the uv lock file in the sdist so a downstream ``uv sync``
-    # or ``uv pip install`` can resolve the exact transitive-dep versions
-    # the maintainer tested with. Without this, a 6-months-later reinstall
-    # resolves to whatever torch/transformers/numpy minor versions pip
-    # picks at that moment - numerical defaults in SDPA kernels, tokenizer
-    # canonicalization, and bootstrap RNG differ across minors and will
-    # silently shift AUROC numbers vs. the published artifact. Peer
-    # reviewers can lock to the published environment via the shipped file.
+    # Ship uv.lock so downstream uv sync reproduces tested dep versions (AUROC drifts across minors).
     "uv.lock",
 ]
 
-# -----------------------------------------------------------------------------
-# Ruff
-# -----------------------------------------------------------------------------
 [tool.ruff]
 line-length = 100
 target-version = "py311"
@@ -152,9 +128,6 @@ ignore = [
 quote-style = "double"
 indent-style = "space"
 
-# -----------------------------------------------------------------------------
-# Mypy
-# -----------------------------------------------------------------------------
 [tool.mypy]
 python_version = "3.11"
 strict = true
@@ -184,16 +157,10 @@ module = [
 ]
 ignore_missing_imports = true
 
-# -----------------------------------------------------------------------------
-# Pytest
-# -----------------------------------------------------------------------------
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
-# Add the repo root to sys.path so cross-test imports like
-# ``from tests.test_integrations_trl import _FakeModel`` resolve. Pytest 9's
-# rootdir detection no longer does this implicitly when tests/ lacks an
-# ``__init__.py``.
+# Needed so cross-test imports resolve without a tests/__init__.py.
 pythonpath = ["."]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
@@ -217,16 +184,10 @@ filterwarnings = [
     "ignore::UserWarning:torch.*",
 ]
 
-# -----------------------------------------------------------------------------
-# Coverage
-# -----------------------------------------------------------------------------
 [tool.coverage.run]
 branch = true
 source = ["src/rhscope"]
-# ``__init__.py`` modules are mostly re-exports; keeping them in the
-# coverage source inflates the denominator with trivial lines. ``cli.py``
-# is now in-scope: it's a primary user-facing surface and has a dedicated
-# tests/test_cli.py.
+# __init__.py files are re-exports; omit to keep the denominator meaningful.
 omit = ["*/__init__.py"]
 
 [tool.coverage.report]

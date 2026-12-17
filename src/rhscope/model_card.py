@@ -60,18 +60,13 @@ def _front_matter(metadata: ProbeMetadata, extras: ModelCardExtras) -> str:
         + [metadata.category]
         + [t for t in extras.tags if t not in _DEFAULT_TAGS]
     )
-    # Preserve order and uniqueness without changing meaningful ordering.
     seen: set[str] = set()
     deduped: list[str] = []
     for tag in tags:
         if tag not in seen:
             deduped.append(tag)
             seen.add(tag)
-    # ``ProbeMetadata.rhscope_version`` defaults to the sentinel string
-    # "unknown" (truthy), so a plain ``or`` fallback never fires and every
-    # unversioned probe's card locked in ``rhscope_version: unknown``.
-    # Treat "" and "unknown" as not-set and fall through to the installed
-    # library version for provenance.
+    # Treat "" and "unknown" sentinel as not-set; fall through to installed library version.
     card_version = metadata.rhscope_version
     if not card_version or card_version == "unknown":
         card_version = _rhscope_version

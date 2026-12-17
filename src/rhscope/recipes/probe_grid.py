@@ -129,10 +129,7 @@ class ProbeGridResult:
                     "category": c.category,
                     "probe_stem": str(c.probe_stem),
                     "model_card_path": str(c.model_card_path),
-                    # json.dump can serialize NaN with the default allow_nan=True,
-                    # but downstream consumers often prefer null for missing data;
-                    # emit null on the error path so standards-compliant JSON
-                    # parsers (JavaScript etc.) can read the grid summary.
+                    # Emit null (not NaN) so standards-compliant JSON parsers can read the summary.
                     "val_auroc": (None if math.isnan(c.val_auroc) else c.val_auroc),
                     "best_layer": c.best_layer,
                     "train_examples": c.train_examples,
@@ -283,11 +280,7 @@ def train_probe_grid(
             "No default is assumed; pass your own Hub org/user."
         )
 
-    # Materialize ``models`` once so the duplicate-model check below and the
-    # main training loop can both iterate it. The annotated type is
-    # ``Iterable[ModelConfig]``; a generator passed by a caller would be
-    # exhausted by the first loop and the training loop would silently
-    # produce zero cells.
+    # Materialize once: callers may pass a generator that would be exhausted by the duplicate check.
     models = list(models)
     categories = list(categories)
     if include_general and GENERAL_KEY not in categories:
@@ -295,11 +288,7 @@ def train_probe_grid(
     else:
         work = categories
 
-    # Detect duplicate categories before any training starts. Two cells
-    # with the same ``category`` and a shared ``name_or_path`` would
-    # write to the same ``_cell_stem``, with the second silently
-    # overwriting the first - caller's ``ProbeGridResult.cells`` then
-    # lies about which probe is at which path.
+    # Detect duplicate categories before any training - cells share a deterministic path.
     seen_cats: set[str] = set()
     for cat in work:
         if cat in seen_cats:
@@ -372,11 +361,7 @@ def train_probe_grid(
                 category,
                 len(examples),
             )
-            # Per-cell fault tolerance: a single cell failure (OOM,
-            # tokenizer mismatch, Hub 401, probe divergence) records an
-            # error row on the ``ProbeGridResult`` and continues to the
-            # next cell. Without this wrap, one bad cell loses the
-            # entire grid's aggregate JSON summary.
+            # Per-cell fault tolerance: record the exception and continue (see ProbeGridCellResult.error).
             try:
                 train_result = train_probe(
                     model=model,
@@ -465,11 +450,7 @@ def train_probe_grid(
                     )
                 )
 
-        # End of per-model categories loop. On local-hardware grids
-        # (RTX 4080 Laptop, 12 GB VRAM), keeping the previous model's
-        # weights live while ``model_loader`` loads the next one OOMs
-        # the second iteration before ``from_pretrained`` even finishes.
-        # Drop refs and ask the CUDA caching allocator to release.
+        # Release the previous model's weights before loading the next one to avoid OOM on small GPUs.
         del model, tokenizer
         import gc
 

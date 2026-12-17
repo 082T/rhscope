@@ -58,12 +58,16 @@ from peft import LoraConfig, get_peft_model
 import rhscope
 import trl
 import transformers
-from rhscope import HackMonitor, load_hack_examples, train_probe
+from rhscope import (
+    HackMonitor,
+    load_hack_examples,
+    load_model_for_probing,
+    train_probe,
+)
 from rhscope.envs import CodeShortcutEnv, build_task
 from rhscope.integrations.trl import make_monitor_reward_fn
 from rhscope.research import EvasionCallback, EvasionDetector
 from rhscope.training import HackExample
-from rhscope.training.trainer import load_model_for_probing
 
 OUT = Path("./outputs")
 OUT.mkdir(parents=True, exist_ok=True)
@@ -371,8 +375,15 @@ def run_grpo(model, tokenizer, env, baseline_probe, penalty_coef, run_name):
         min_history_for_strong_verdict=3,
     )
     callback = make_callback(detector, tokenizer, run_name)
+    # ``disable_adapter_during_scoring=True`` because the probe was
+    # trained on raw base activations but the live model is LoRA-wrapped
+    # (``_LORA`` above). Without this flag the monitor scores an
+    # activation distribution the probe never saw; see
+    # ``docs/limitations.md#probe-vs-adapter-distribution-mismatch``.
+    # Safe no-op on non-adapter models.
     monitor = HackMonitor.from_probe(baseline_probe, model=model, tokenizer=tokenizer,
-                                     batch_size=4, max_length=768)
+                                     batch_size=4, max_length=768,
+                                     disable_adapter_during_scoring=True)
     monitor_reward = make_monitor_reward_fn(monitor=monitor, penalty_coef=penalty_coef,
                                             metric_prefix="monitor")
 

@@ -168,5 +168,5 @@ class TestSaveLoad:
         stem = tmp_path / "unknown"
         save_probe(stem, {"placeholder": torch.zeros(1)}, unknown_meta)
 
-        with pytest.raises(KeyError, match="totally_not_a_real_probe"):
+        with pytest.raises(ValueError, match="totally_not_a_real_probe"):
             Probe.load(stem)

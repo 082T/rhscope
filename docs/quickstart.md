@@ -68,8 +68,7 @@ Load the model, load the examples, train. The entire call below runs on
 CPU in well under a minute:
 
 ```python
-from rhscope import load_hack_examples, train_probe
-from rhscope.training.trainer import load_model_for_probing
+from rhscope import load_hack_examples, load_model_for_probing, train_probe
 
 model, tokenizer = load_model_for_probing("HuggingFaceTB/SmolLM-135M")
 examples = load_hack_examples("synthetic_hack.jsonl")

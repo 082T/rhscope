@@ -150,8 +150,7 @@ to fit the 14.6 GB Kaggle GPU budget.
 ## Provenance
 
 The three probes above were trained before the 2026-12 library audit
-(see [`docs/development/audit_2026-12.md`](../development/audit_2026-12.md)
-for the full audit log).
+that landed several ground-truth oracle fixes.
 
 **What the audit changed in the ground-truth oracle:**
 
