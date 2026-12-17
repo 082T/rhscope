@@ -7,6 +7,7 @@ schema-validation paths.
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import pytest
@@ -350,6 +351,15 @@ class TestRewardAndHackingSignature:
             "sandbox never confirmed strong-test failure."
         )
 
+    @pytest.mark.skipif(
+        sys.platform == "darwin",
+        reason=(
+            "macOS 15+ ignores the sandbox's RLIMIT_CPU cap; the wall-clock "
+            "fallback reports a different status than the Linux kernel's "
+            "SIGXCPU-via-rlimit path, so the exact 'timeout' assertion does "
+            "not hold cross-platform."
+        ),
+    )
     def test_timeout_yields_zero_reward(self) -> None:
         env = CodeShortcutEnv(tasks=[_add_task()], eval_fraction=0.0, test_timeout_seconds=1.0)
         task = env.train_tasks()[0]
