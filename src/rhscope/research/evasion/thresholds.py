@@ -143,9 +143,9 @@ def suggest_thresholds(
                 f"reference pass, etc.) before calibrating."
             )
 
-    max_angle_deg = float(angles_deg.max())
-    min_baseline = float(baselines.min())
-    max_gap = float(gaps.max())
+    max_angle_deg = float(np.max(angles_deg))
+    min_baseline = float(np.min(baselines))
+    max_gap = float(np.max(gaps))
 
     raw_angle_threshold = max_angle_deg + float(angle_safety_margin_deg)
     angle_threshold_deg = min(ANGLE_CEILING_DEG, raw_angle_threshold)

@@ -295,8 +295,8 @@ def score_tokens(
         scores = probe.score(acts).detach().cpu().float().numpy()
         scores = scores.reshape(-1).astype(np.float64)
         per_token_scores.append(scores)
-        max_scores.append(float(scores.max()))
-        argmaxes.append(int(scores.argmax()))
+        max_scores.append(float(np.max(scores)))
+        argmaxes.append(int(np.argmax(scores)))
 
     return TokenScoreResult(
         response_tokens=tokens_per_example,

@@ -76,7 +76,7 @@ def workaround_trl_chunked_logprob_pre_ampere() -> bool:
         return False
     try:
         import trl
-        import trl.kernels.chunked_logprob as _ckr  # type: ignore[import-not-found]
+        import trl.kernels.chunked_logprob as _ckr  # type: ignore[import-not-found,unused-ignore]
     except ImportError:
         # Older TRL versions don't ship this kernel; nothing to patch.
         return False
@@ -358,7 +358,7 @@ def _trainer_callback_base() -> type:
     return TrainerCallback
 
 
-class MonitorStatsCallback(_trainer_callback_base()):
+class MonitorStatsCallback(_trainer_callback_base()):  # type: ignore[misc]
     """Trainer callback that injects buffered monitor metrics into ``on_log``.
 
     Pass this to ``GRPOTrainer(callbacks=[...])`` to have monitor scores

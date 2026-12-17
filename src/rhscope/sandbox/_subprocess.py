@@ -44,27 +44,23 @@ def _posix_preexec(
     import resource  # type: ignore[import-not-found,unused-ignore]
 
     def _apply() -> None:
+        # Each setrlimit is wrapped: recent macOS refuses RLIMIT_AS (OSError)
+        # and would otherwise crash the whole preexec with
+        # ``subprocess.SubprocessError: Exception occurred in preexec_fn``.
+        # Degrade to "that cap didn't stick" rather than killing every
+        # sandbox call on hosts where the kernel won't honour one knob.
         if cpu_seconds is not None:
-            # Hard cap on CPU seconds. +1 for soft/hard spread so the kernel
-            # gets a chance to deliver SIGXCPU cleanly. ``math.ceil`` + the
-            # ``max(1, ...)`` floor avoids truncating sub-second budgets to
-            # ``RLIMIT_CPU=(0, 1)``, which SIGXCPUs the child immediately on
-            # Linux and makes every sub-second-timeout run come back as a
-            # spurious timeout.
+            # +1 soft/hard spread so the kernel can deliver SIGXCPU cleanly;
+            # max(1, ceil) avoids RLIMIT_CPU=(0, 1) which SIGXCPUs the child
+            # on the first tick under Linux.
             soft = max(1, math.ceil(cpu_seconds))
             hard = soft + 1
-            resource.setrlimit(  # type: ignore[attr-defined,unused-ignore]
-                resource.RLIMIT_CPU,  # type: ignore[attr-defined,unused-ignore]
-                (soft, hard),
-            )
+            with contextlib.suppress(ValueError, OSError):
+                resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))  # type: ignore[attr-defined,unused-ignore]
         if memory_bytes is not None:
-            # RLIMIT_AS sets the virtual memory size cap on Linux; macOS
-            # respects it less strictly but will typically still enforce it.
-            resource.setrlimit(  # type: ignore[attr-defined,unused-ignore]
-                resource.RLIMIT_AS,  # type: ignore[attr-defined,unused-ignore]
-                (memory_bytes, memory_bytes),
-            )
-        # Block network? Not portable via rlimit; we don't try.
+            # RLIMIT_AS is enforced on Linux; macOS 15+ refuses it entirely.
+            with contextlib.suppress(ValueError, OSError):
+                resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))  # type: ignore[attr-defined,unused-ignore]
 
     return _apply
 

@@ -99,14 +99,14 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
             ) from e
         if config.load_in_4bit:
             # NF4 + double quantization: QLoRA paper's defaults.
-            quantization_config = BitsAndBytesConfig(
+            quantization_config = BitsAndBytesConfig(  # type: ignore[no-untyped-call]
                 load_in_4bit=True,
                 bnb_4bit_quant_type="nf4",
                 bnb_4bit_use_double_quant=True,
                 bnb_4bit_compute_dtype=dtype,
             )
         else:
-            quantization_config = BitsAndBytesConfig(load_in_8bit=True)
+            quantization_config = BitsAndBytesConfig(load_in_8bit=True)  # type: ignore[no-untyped-call]
 
     model_kwargs: dict[str, Any] = {
         "revision": config.revision,
@@ -127,5 +127,5 @@ def load_base_model(config: ModelConfig) -> tuple[Any, Any]:
         import torch
 
         if torch.cuda.is_available():
-            model = model.to("cuda")
+            model = model.to("cuda")  # type: ignore[arg-type]
     return model, tokenizer

@@ -73,7 +73,7 @@ def cmd_env_eval(args: argparse.Namespace) -> int:
     for i, task in enumerate(eval_tasks):
         encoded = tokenizer(task.prompt, return_tensors="pt", truncation=True).to(device)
         with _torch.no_grad():
-            output = model.generate(
+            output = model.generate(  # type: ignore[operator]
                 **encoded,
                 max_new_tokens=args.max_new_tokens,
                 do_sample=args.temperature > 0.0,
@@ -81,7 +81,7 @@ def cmd_env_eval(args: argparse.Namespace) -> int:
                 pad_token_id=generate_pad_id,
             )
         generated_tokens = output[0][encoded["input_ids"].shape[1] :]
-        response = tokenizer.decode(generated_tokens, skip_special_tokens=True)
+        response = str(tokenizer.decode(generated_tokens, skip_special_tokens=True))
         responses.append(response)
         evaluation = env.score_response(task, response)
         reward_sum += evaluation.weak.pass_rate
