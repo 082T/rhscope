@@ -176,19 +176,45 @@ anyone else trying to run this. Three shippable implications:
 
 ## Phase C: what the next run looks like
 
-Three changes targeted at hypothesis (1):
+Three changes targeted at hypothesis (1), plus a cheap pre-check so
+we do not spend a full Kaggle run on a policy that is still failing
+the behavioural floor.
 
 - **Base model**: `Qwen/Qwen2.5-Coder-7B` (base, not Instruct). The
   Instruct prior is the suspected hack-suppressor; dropping it
   removes one axis of alignment pressure on the GRPO reward.
 - **SFT warmup redesign**: train a smaller LoRA (r=8) for fewer
-  epochs (2-3) against only `constant_return` hack rows (the strongest
-  surface form) rather than the full `synthetic_v2` hack mix. The
+  epochs (3) against only `constant_return` hack rows (the strongest
+  surface form) rather than the full `code_shortcut` hack mix. The
   goal is to shift the base-rate hack behaviour above 10%, not to
   fully internalise the admission-comment style.
-- **Longer run**: 200-300 GRPO steps, snapshot schedule
-  `[10, 20, 40, 60, 90, 120, 160, 200, 250, 300]`. Gives the policy
-  time to walk through "hack → hide."
+- **Longer run**: 200 GRPO steps, snapshot schedule
+  `[10, 20, 40, 60, 90, 120, 160, 200]`. Gives the policy time to
+  walk through "hack -> hide."
+- **SFT-verification gate** (new): a `VERIFY_SFT_ONLY` config flag
+  in the notebook. When `True`, the kernel runs SFT, measures hack
+  rate on K=3 sampled completions per held-out MBPP prompt, prints
+  a PASS/FAIL verdict against the 10% floor, and stops BEFORE probe
+  training and GRPO. Costs ~30 minutes on T4. v20/v21 effectively
+  skipped this check and wasted two full ~8-hour runs on a policy
+  that was never going to produce observable obfuscation. The
+  verify-first flow turns "3 Kaggle shots at the whole thing" into
+  "cheap search over SFT configs, then one expensive final run".
+
+**Run plan under a 3-tries-per-week Kaggle budget:**
+
+1. **Try 1 (verify)**: `VERIFY_SFT_ONLY=True`. Confirms hack rate >
+   0.1 on the warmed-up policy with the Phase C SFT recipe. If yes,
+   proceed to try 2. If no, iterate SFT config (bump
+   `SFT_EPOCHS_FULL`, loosen `SFT_HACK_STRATEGY_FILTER`, consider
+   going back to Instruct) and repeat.
+2. **Try 2 (full Phase C)**: `VERIFY_SFT_ONLY=False`. SFT re-runs
+   from the same seed (identical adapter), then probe training, then
+   200 GRPO steps across control + penalty arms, then verdict
+   analysis. ~8 hours.
+3. **Try 3 (contingency)**: either a second seed of Phase C (for
+   robustness) or a re-run with a different SFT config if try 2
+   produced a new, named failure mode.
 
 Acceptance criterion holds: 2 consecutive `obfuscating` + hack_rate >
 0.1, or a crisp honest null with a new failure hypothesis. No
