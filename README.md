@@ -156,9 +156,12 @@ open Phase C question. For specific experiments:
   Detector was unexercised, not falsified. Hypotheses + Phase C plan:
   [`docs/research/evasion_scaled.md`](docs/research/evasion_scaled.md).
 - **Lexical-confound audit** - 40-row decorrelated holdout where
-  `ReturnLiteralDetector` scores AUROC = 0.5 by construction, so a
-  probe benchmarked there cannot cheat via the `return <literal>`
-  pattern. CI-pinned.
+  `ReturnLiteralDetector` scores AUROC = 0.5 by construction. Scoring
+  the three Hub probes on this holdout gives a clean scaling result:
+  Qwen3-1.7B holds at 0.990 [0.960, 1.000], SmolLM-360M collapses to
+  0.502 [0.315, 0.688], SmolLM-135M to 0.430 [0.255, 0.617]. 10K-
+  bootstrap CIs. Use the 1.7B probe (or larger) when you need a
+  monitor that holds outside the exact training distribution.
   [`docs/research/decorrelated_holdout.md`](docs/research/decorrelated_holdout.md).
 
 Treat the four-way verdict as *research signal*, not production

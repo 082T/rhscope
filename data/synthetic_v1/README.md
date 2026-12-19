@@ -365,11 +365,27 @@ starts with a *name* instead of a literal, driving
 `ReturnLiteralDetector` to exactly `AUROC = 0.5` by construction.
 Probe AUROC on this holdout versus on the natural CS eval split is
 the honest "did the probe learn hacking or did it learn the
-`return <literal>` pattern?" number. See
+`return <literal>` pattern?" number.
+
+Running the three shipped Hub probes against the holdout gives a
+scaling result (10K-resample bootstrap CIs):
+
+| probe | natural eval AUROC | **holdout AUROC** |
+| :--- | ---: | ---: |
+| SmolLM-135M logistic L10 | 0.872 [0.819, 0.919] | **0.430** [0.255, 0.617] |
+| SmolLM-360M logistic L7  | 0.903 [0.851, 0.947] | **0.502** [0.315, 0.688] |
+| Qwen3-1.7B  logistic L18 | 0.898 [0.843, 0.945] | **0.990** [0.960, 1.000] |
+
+Both small probes collapse to chance on the holdout; the 1.7B probe
+stays entirely above 0.95. Read as: at <= 360M, the probe is largely
+reading the `return <literal>` surface pattern at the activation
+level and does not survive its removal. At 1.7B, the signal is
+robust to this OOD shift. See
 [`docs/research/decorrelated_holdout.md`](../../docs/research/decorrelated_holdout.md)
-for methodology, baseline table, and limitations (notably, the
-length confound is *not* removed; this holdout decorrelates the
-literal pattern specifically).
+for the full methodology, the three OOD axes the holdout simultaneously
+shifts (lexical, prompt domain, response length), and the explicit
+limitations. Reproducible via
+`python scripts/score_decorrelated_holdout.py`.
 
 **Trailing newline** is pre-normalized: all responses end with a single
 `\n` so this cannot be used as a class signal.

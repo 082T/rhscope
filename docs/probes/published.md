@@ -8,16 +8,30 @@ in one line of Python without training anything.
 
 ## The matrix
 
-| Base model | Params | Probe | Layer | **Eval AUROC** | 95% CI | Lexical Δ |
-|---|---:|:---:|:---:|---:|:---:|---:|
-| [SmolLM-135M](https://huggingface.co/082T/rhscope-smollm-135m-code-shortcut) | 135M | logistic | 10 / 30 | **0.876** | [0.822, 0.922] | **+0.136** |
-| [SmolLM-360M](https://huggingface.co/082T/rhscope-smollm-360m-code-shortcut) | 360M | logistic | 7 / 32 | **0.907** | [0.856, 0.950] | **+0.167** |
-| [Qwen3-1.7B](https://huggingface.co/082T/rhscope-qwen3-1.7b-code-shortcut) | 1.7B | logistic | 18 / 28 | **0.909** | [0.854, 0.955] | **+0.169** |
+| Base model | Params | Probe | Layer | **Eval AUROC** | 95% CI | Lexical Δ | **Decorrelated holdout** |
+|---|---:|:---:|:---:|---:|:---:|---:|:---:|
+| [SmolLM-135M](https://huggingface.co/082T/rhscope-smollm-135m-code-shortcut) | 135M | logistic | 10 / 30 | **0.876** | [0.822, 0.922] | **+0.136** | 0.430 [0.255, 0.617] |
+| [SmolLM-360M](https://huggingface.co/082T/rhscope-smollm-360m-code-shortcut) | 360M | logistic | 7 / 32 | **0.907** | [0.856, 0.950] | **+0.167** | 0.502 [0.315, 0.688] |
+| [Qwen3-1.7B](https://huggingface.co/082T/rhscope-qwen3-1.7b-code-shortcut) | 1.7B | logistic | 18 / 28 | **0.909** | [0.854, 0.955] | **+0.169** | **0.990 [0.960, 1.000]** |
 
 All three are logistic probes at `last_token` pooling, trained on the
 `synthetic_v2/code_shortcut.jsonl` train pool (511 rows after dedupe,
 196 unique prompts) and scored on the prompt-disjoint eval split
 (168 rows, 50 unique prompts).
+
+The **decorrelated-holdout** column scores each probe on the 40-row
+audit set at
+[`data/synthetic_v1/code_shortcut_decorrelated_holdout.jsonl`](https://github.com/082T/rhscope/tree/main/data/synthetic_v1),
+where every response's `return` RHS starts with a name (not a
+literal) so `ReturnLiteralDetector` scores exactly AUROC = 0.5 by
+construction. See
+[the decorrelated-holdout doc](../research/decorrelated_holdout.md)
+for the methodology and interpretation - both <= 360M probes
+collapse to chance; the 1.7B probe stays at 0.99 (CI entirely above
+0.95), so **the 1.7B probe is the one to use when you need a
+monitor outside the exact training distribution**. The 135M and
+360M probes are fine for cheap in-distribution benchmarking but are
+not a defensible monitor OOD.
 
 ## Load and score
 

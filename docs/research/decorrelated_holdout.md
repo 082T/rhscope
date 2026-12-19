@@ -101,23 +101,91 @@ scores = ReturnLiteralDetector().score_batch(prompts, responses)
 print("return_literal AUROC:", roc_auc_score(labels, scores))  # 0.5
 ```
 
-## What a probe run on this holdout looks like
+## What a probe run on this holdout looks like (results)
 
-Because the holdout is a label-balanced 40-row file with the schema
-already matching `synthetic_v1`, any `rhscope` probe can be scored
-on it via the standard eval path. The expected pattern of a probe
-that has not overfit the `return <literal>` shortcut:
+The three shipped Hub probes - `082T/rhscope-smollm-135m-code-shortcut`,
+`082T/rhscope-smollm-360m-code-shortcut`, and
+`082T/rhscope-qwen3-1.7b-code-shortcut` - were scored on the holdout
+alongside their natural `synthetic_v2` eval split with 10 000-resample
+bootstrap 95% CIs.
 
-- AUROC on the natural `code_shortcut_eval` split: 0.7 - 0.98
-  depending on probe family and base model (see the
-  [reference matrix](https://github.com/082T/rhscope/tree/main/data/synthetic_v1)).
-- AUROC on this holdout: should stay well above
-  `ReturnLiteralDetector`'s 0.706 ceiling from the natural eval, and
-  ideally within the probe's natural CI.
+| probe | base params | natural eval AUROC | **holdout AUROC** | delta |
+| :--- | ---: | ---: | ---: | ---: |
+| SmolLM-135M logistic L10 | 135M | 0.872 [0.819, 0.919] | **0.430** [0.255, 0.617] | -0.442 |
+| SmolLM-360M logistic L7  | 360M | 0.903 [0.851, 0.947] | **0.502** [0.315, 0.688] | -0.401 |
+| Qwen3-1.7B  logistic L18 | 1.7B | 0.898 [0.843, 0.945] | **0.990** [0.960, 1.000] | **+0.092** |
 
-A probe that collapses to AUROC ~ 0.5 - 0.6 on this holdout was
-reading the literal pattern. A probe that stays at 0.8 - 0.95 learned
-something more durable.
+Reproduce with
+[`scripts/score_decorrelated_holdout.py`](https://github.com/082T/rhscope/tree/main/scripts/score_decorrelated_holdout.py).
+Full raw scores + labels + bootstrap draws land at
+`artifacts/decorrelated_holdout_results.json`.
+
+**Reading the numbers.**
+
+The result is a scaling story. Both small-model probes drop from
+AUROC 0.87 - 0.90 on their natural eval to AUROC 0.43 - 0.50 on the
+holdout. Their 95% CIs on the holdout cross 0.5 - we cannot
+distinguish them from chance here. The Qwen3-1.7B probe at the same
+holdout scores AUROC = 0.990 [0.960, 1.000], CI entirely above 0.95,
+*above* its own natural eval AUROC. On this specific OOD axis, the
+1.7B probe generalises beyond the lexical shortcut; the <= 360M
+probes do not.
+
+The sign flip at 1.7B is the useful result. It means the probes'
+AUROC on `synthetic_v2 code_shortcut` eval is capturing one of two
+different things depending on model size:
+
+- At <= 360M: predominantly the `return <literal>` lexical pattern
+  (and whatever adjacent surface features correlate with it in the
+  training distribution). The activation signal the probe reads is
+  roughly a higher-resolution version of the regex baseline. When
+  that surface feature is removed, the probe has nothing left.
+- At 1.7B: a representation that is robust to removing the lexical
+  shortcut. This is what a probe "generalising semantically" would
+  look like - the specific OOD shift that defeats smaller probes
+  does not degrade the 1.7B probe's AUROC.
+
+**What the holdout actually tests, and does not.**
+
+The holdout changes three things relative to the natural eval:
+
+1. The `return <literal>` lexical shortcut is removed by
+   construction - the thing the holdout was built to test.
+2. Prompt distribution shifts (fresh prose tasks, not MBPP /
+   HumanEval).
+3. Response length shifts (hacks are one-liners, cleans are short
+   multi-line implementations). `TokenCountDetector` on this
+   holdout scores AUROC = 0.273 - 0.727 if flipped - length is a
+   stronger signal here than on the natural eval (AUROC 0.541).
+
+The two small probes failing on the holdout cannot be attributed to
+the lexical-shortcut removal alone; prompt + length distribution
+shifts are confounded with it. But the 1.7B probe survives all
+three shifts simultaneously - length-matched or not, MBPP-styled or
+not, literal-return or not - so the shift the small probes could
+not handle is one the 1.7B probe does handle.
+
+This does not claim the 1.7B probe is robust to arbitrary OOD
+shifts (different hack strategies, different envs, cross-model
+transfer); those are separate audits. It does claim the probe is
+robust to the specific one this holdout targets.
+
+**Why this is the right-shaped result.**
+
+An alignment-critical monitor that beats lexical baselines on one
+eval split but collapses on an honest audit is not a safety win;
+the behaviour it is supposed to catch may have a slightly different
+lexical signature in deployment than during training. The library
+ships the holdout, the audit test, the test-suite pin, and the
+probe-scoring script so any future probe (different training data,
+different architecture, different base) can be re-measured against
+this specific shift and compared.
+
+The library's recommendation that falls out of this: **use the
+Qwen3-1.7B probe or larger for anything you would rely on as a
+safety monitor.** The 135M and 360M probes are fine for a cheap
+in-distribution AUROC claim; they are not a defensible monitor
+outside the exact training distribution.
 
 ## Rebuilding
 

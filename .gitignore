@@ -54,6 +54,7 @@ checkpoints/
 artifacts/*
 !artifacts/probe_vs_lexical_v2.json
 !artifacts/evasion_calibration_v1.json
+!artifacts/decorrelated_holdout_results.json
 *.safetensors
 *.bin
 *.ckpt

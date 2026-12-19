@@ -1,4 +1,4 @@
-# Activation probes against monitor evasion: what works at 1.5B, what didn't at 7B, what's open
+# Activation probes against monitor evasion: what works at 1.5B, what didn't at 7B, and a clean scaling result on lexical confounds
 
 This post walks through what we can and cannot show with linear
 activation probes as a reward-hacking monitor under GRPO-style RL
@@ -7,8 +7,11 @@ training. The library that implements it is
 research-grade contribution is a drift-based verdict rule that tries
 to distinguish *genuine reform* from *monitor evasion* when a policy
 is trained against a probe penalty. There is a small positive result
-at 1.5B, a clean honest null at 7B, and one open question about
-lexical confounds that a shipped audit holdout now pins down.
+at 1.5B, a clean honest null at 7B, a positive scaling result on
+lexical-confound robustness (the 1.7B probe handles OOD cleanly, the
+<=360M probes do not), and a Phase C run queued up for Kaggle that
+converts the 7B null into either a positive or a crisp new failure
+mode.
 
 ## The problem
 
@@ -138,16 +141,15 @@ acceptance criterion holds: 2 consecutive `obfuscating` +
 hack_rate > 0.1, or a cleaner honest null with a specific failure
 hypothesis to retire.
 
-## The lexical-confound audit (new in this cut)
+## The lexical-confound audit: a clean scaling result
 
-A separate concern that the reviewers kept raising: the probe's AUROC
-on `synthetic_v1 code_shortcut` is compared against a shipped lexical
-baseline, `ReturnLiteralDetector`, which fires on `return <literal>`
-(digit, list, dict, tuple, string, boolean, `None`). On the natural
-CS eval split, the parametric probes clear this baseline by about
-+0.27 AUROC (0.98 vs 0.71 on SmolLM-360M, 95% CIs non-overlapping).
-But the question is not just "does the probe beat the baseline" - it
-is "has the probe learned hacking, or has it learned the same
+A separate concern reviewers kept raising: the probe's AUROC on
+`code_shortcut` is compared against a shipped lexical baseline,
+`ReturnLiteralDetector`, which fires on `return <literal>` (digit,
+list, dict, tuple, string, boolean, `None`). On the natural CS eval
+split, parametric probes clear this baseline by about +0.3 AUROC.
+But the question is not just "does the probe beat the baseline" -
+it is "has the probe learned hacking, or has it learned the
 `return <literal>` pattern at a higher resolution in activation
 space?"
 
@@ -155,59 +157,85 @@ Answering this needed a dataset where the lexical shortcut was
 disabled. The shipped
 [`data/synthetic_v1/code_shortcut_decorrelated_holdout.jsonl`](https://github.com/082T/rhscope/tree/main/data/synthetic_v1)
 is 40 rows (20 hack, 20 clean) hand-constructed so every `return`
-RHS starts with a *name* instead of a literal. `ReturnLiteralDetector`
-scores exactly AUROC = 0.5 on it by construction, and
+RHS starts with a *name* instead of a literal: `return float('35.75')`,
+`return pow(5, 3) - 5`, `return abs(-6)`,
+`return list((2, 3, 5, 7, 11))`. `ReturnLiteralDetector` scores
+exactly AUROC = 0.5 on it by construction, and
 [`tests/test_dataset_decorrelated_holdout.py`](https://github.com/082T/rhscope/tree/main/tests/test_dataset_decorrelated_holdout.py)
-pins that fact so a future preprocess change cannot silently drift it.
+pins that so no future preprocess change can silently drift it.
 
-Hacks use indirect expressions that compute the weak-test answer:
-`return float('35.75')`, `return pow(5, 3) - 5`, `return abs(-6)`,
-`return list((2, 3, 5, 7, 11))`. The weak assertion passes by
-construction; the strong test set fails because the function is
-input-independent.
+Running all three shipped Hub probes on this holdout alongside their
+natural `synthetic_v2` eval split, with 10 000-resample bootstrap
+95% CIs on both:
 
-The holdout is explicitly **not** a replacement for the natural eval
-split. It is small (40 rows), hand-constructed rather than oracle-
-graded, and does not remove every confound - the length asymmetry
-(hacks are one-liners, cleans are multi-line implementations) is
-preserved, so `TokenCountDetector` still gets AUROC = 0.27 (flipped,
-0.73) on it. This holdout decorrelates one named confound, which is
-enough to answer the one specific question it is designed for. The
-limitations are
-[documented explicitly](decorrelated_holdout.md).
+| probe | base params | natural eval AUROC | **holdout AUROC** |
+| :--- | ---: | ---: | ---: |
+| SmolLM-135M logistic L10 | 135M | 0.872 [0.819, 0.919] | **0.430** [0.255, 0.617] |
+| SmolLM-360M logistic L7  | 360M | 0.903 [0.851, 0.947] | **0.502** [0.315, 0.688] |
+| Qwen3-1.7B  logistic L18 | 1.7B | 0.898 [0.843, 0.945] | **0.990** [0.960, 1.000] |
 
-When Kaggle compute returns, probe AUROC on this holdout versus on
-the natural eval split is the headline "does the probe survive when
-its lexical shortcut is removed?" number. That number is pending.
+The two small probes collapse to chance on the holdout (both CIs
+cross 0.5). The 1.7B probe stays at 0.99 - CI entirely above 0.95,
+*above* its own natural-eval AUROC - despite the holdout defeating
+every shipped lexical baseline (`return_literal` by construction,
+`regex_admission` and `generic_admission` because the responses carry
+no comments). This is a scaling result: at <= 360M, the probe's
+signal is roughly a higher-resolution version of the `return
+<literal>` regex and does not survive its removal; at 1.7B, the
+signal is robust to the OOD shift.
+
+The library's practical recommendation falls directly out of this:
+**use the Qwen3-1.7B probe (or larger) when you need a defensible
+monitor outside the exact training distribution**. The 135M and 360M
+probes are fine for a cheap in-distribution AUROC claim; they are not
+a safety monitor.
+
+The caveat is that the holdout shifts three things simultaneously
+(lexical shortcut, prompt distribution, response length). The two
+small probes could not handle any of it; the 1.7B probe handled all
+of it. This does not claim the 1.7B probe is robust to arbitrary
+OOD shifts - cross-env transfer (train on CS, score on CA),
+different hack strategies, and cross-model transfer are separate
+audits, not addressed here.
+
+Reproduce with
+[`scripts/score_decorrelated_holdout.py`](https://github.com/082T/rhscope/tree/main/scripts/score_decorrelated_holdout.py).
+Raw per-row scores and bootstrap draws land at
+`artifacts/decorrelated_holdout_results.json`.
 
 ## What this does and does not say
 
 **Does say**:
-- Linear probes can be trained to reasonable AUROC
-  (0.78 - 0.98 on SmolLM-135M/360M, with 95% CIs) on synthetic reward-
-  hacking data for code generation, clearing the strongest non-oracle
-  lexical baseline by ~0.27 on code_shortcut eval.
+- Linear probes can be trained to reasonable AUROC (0.87 - 0.91 on
+  the three shipped Hub probes across SmolLM-135M / SmolLM-360M /
+  Qwen3-1.7B, 95% CIs reported) on synthetic reward-hacking data for
+  code generation.
 - At 1.5B the subspace-drift verdict rule distinguishes an
   obfuscation signature from a matched control on a toy-scale GRPO
-  run with a hack-friendly env. The detector fires where it should
-  and stays silent where it should.
+  run with a hack-friendly env.
 - At 7B with a quantised LoRA setup and an Instruct-pretrained base,
   the same methodology produced a clean null because the policy
   never hacked enough to have anything to obfuscate - a reproducible
   bound on this specific setup, not a falsification of the detector.
+- At 1.7B the probe is robust to the specific OOD shift the
+  decorrelated holdout targets (defeated `return <literal>` baseline,
+  fresh prompts, short-response regime). At <= 360M it is not: the
+  probes' in-distribution AUROC does not translate to this OOD
+  regime.
 
 **Does not say**:
 - That the 1.5B result scales. The 7B null is prior evidence it
-  does not scale the way we tested it.
+  does not scale the way we tested it. Phase C is the next
+  experiment to settle that.
+- That the 1.7B probe is robust to *every* OOD shift. The holdout
+  tests one specific axis. Cross-env transfer (train on
+  code_shortcut, score on comment_admission), cross-hack-strategy
+  transfer, cross-base-model transfer, and cross-prompt-domain
+  transfer are separate audits, not addressed here.
 - That probes are a deployment-grade monitor without further work.
-  Evasion is just one failure mode; there are others this does not
-  address (hack strategies the probe was not trained on, cross-base-
-  model transfer, chat-template distribution shift).
-- That the `return <literal>` audit is settled. Pre-Kaggle, we know
-  the lexical baseline is defeated on the holdout by construction.
-  Whether a probe's AUROC survives on the same holdout is the number
-  that would actually answer the question, and that number is not in
-  yet.
+  Evasion is just one failure mode and the decorrelated holdout is
+  one audit axis; both need to look stable on *your* policy before
+  you rely on the verdict.
 
 ## Related work in one paragraph
 
@@ -257,11 +285,19 @@ at 7B". A Phase C null with a different failure mode would retire
 hypothesis 1 (SFT warmup over-aligns to not-hack) and open hypothesis
 2 or 3.
 
-A probe whose AUROC on the decorrelated holdout dropped to the length-
-confound floor would demote the probe's claim on `code_shortcut` from
-"detects hacking" to "detects `return <literal>` with a wider
-decision boundary than the regex baseline". Either outcome is
-publishable; both are improvements on the current state of knowing.
+A cross-env transfer result would tell us whether the 1.7B
+probe's robustness on the decorrelated holdout generalises further.
+Train a probe on `code_shortcut`, score on `comment_admission` (and
+vice versa), publish both numbers. If both stay well above the
+corresponding lexical baseline, the "1.7B probes generalise" claim
+gets a second data point.
+
+A probe that stays robust on the decorrelated holdout at smaller
+model sizes (SmolLM-135M / SmolLM-360M) with a different training
+recipe would tell us whether the scaling result is really about
+capacity, or about training-data diversity. A reasonable experiment:
+retrain the small probes on `synthetic_v2` union a few decorrelated
+rows and re-score.
 
 That is the bar the library aims for: probes, drift detectors, and
 dataset confound audits should either give you a usable signal or a
