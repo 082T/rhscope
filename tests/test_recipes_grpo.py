@@ -584,6 +584,43 @@ class TestRequireTRL:
             grpo_module._require_trl()
 
 
+class TestRunGRPORecipeSignature:
+    """Pin the public ``run_grpo_recipe`` keyword contract.
+
+    The GPU-gated integration test loads a real model and is not run in
+    CI, so these lightweight signature + docstring checks are what
+    prevents a silent rename or removal of load-bearing kwargs (notably
+    ``resume_from_checkpoint``, which cross-session Kaggle runs depend
+    on for continuing a mid-training checkpoint).
+    """
+
+    def test_accepts_resume_from_checkpoint_kwarg(self) -> None:
+        import inspect
+
+        from rhscope.recipes.grpo import run_grpo_recipe
+
+        sig = inspect.signature(run_grpo_recipe)
+        assert "resume_from_checkpoint" in sig.parameters, (
+            "run_grpo_recipe must accept resume_from_checkpoint - cross-session "
+            "Kaggle/Colab resume depends on it."
+        )
+        param = sig.parameters["resume_from_checkpoint"]
+        assert param.default is None, "resume_from_checkpoint default must be None (opt-in only)."
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY, (
+            "resume_from_checkpoint must be keyword-only (positional would "
+            "silently shift when earlier optional kwargs are reordered)."
+        )
+
+    def test_resume_from_checkpoint_is_documented(self) -> None:
+        from rhscope.recipes.grpo import run_grpo_recipe
+
+        doc = run_grpo_recipe.__doc__ or ""
+        assert "resume_from_checkpoint" in doc, (
+            "resume_from_checkpoint must be documented in the recipe docstring "
+            "so cross-session runners know the knob exists."
+        )
+
+
 @pytest.mark.gpu
 class TestGRPORecipeIntegration:
     """End-to-end smoke test: 1 step of GRPO against a toy env.

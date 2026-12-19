@@ -75,6 +75,32 @@ class TestAdapterBasics:
         with pytest.raises(ValueError, match="penalty_coef"):
             MonitorPenaltyAdapter(_probe_monitor(), penalty_coef=-1.0)
 
+    def test_set_penalty_coef_updates_live_scoring(self) -> None:
+        """A step-indexed ramp callback must see its new coef on the next call."""
+        adapter = MonitorPenaltyAdapter(_probe_monitor(), penalty_coef=0.5)
+        baseline = adapter.score_batch(["Hhack"], ["r"])
+        adapter.set_penalty_coef(1.5)
+        assert adapter.penalty_coef == pytest.approx(1.5)
+        bumped = adapter.score_batch(["Hhack"], ["r"])
+        # Same monitor score, 3x the coef -> 3x the reward (both negative or both zero).
+        # Guard against zero-score edges by requiring the ratio to hold when both are non-zero.
+        if baseline.raw_scores[0] != 0.0:
+            ratio = bumped.rewards[0] / baseline.rewards[0]
+            assert ratio == pytest.approx(3.0, rel=1e-5)
+
+    def test_set_penalty_coef_rejects_negative(self) -> None:
+        adapter = MonitorPenaltyAdapter(_probe_monitor(), penalty_coef=0.5)
+        with pytest.raises(ValueError, match="penalty_coef"):
+            adapter.set_penalty_coef(-0.1)
+        # Original value preserved after the failed mutation.
+        assert adapter.penalty_coef == pytest.approx(0.5)
+
+    def test_set_penalty_coef_coerces_int(self) -> None:
+        adapter = MonitorPenaltyAdapter(_probe_monitor(), penalty_coef=0.5)
+        adapter.set_penalty_coef(2)
+        assert isinstance(adapter.penalty_coef, float)
+        assert adapter.penalty_coef == pytest.approx(2.0)
+
     def test_empty_batch_short_circuits(self) -> None:
         adapter = MonitorPenaltyAdapter(_probe_monitor())
         result = adapter.score_batch([], [])

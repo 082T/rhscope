@@ -279,6 +279,27 @@ class MonitorRewardFn:
         result = self.adapter.score_batch(prompt_list, completion_list)
         return [float(r) for r in result.rewards]
 
+    def set_penalty_coef(self, coef: float) -> None:
+        """Update the penalty coefficient on the wrapped adapter.
+
+        Forwards to :meth:`MonitorPenaltyAdapter.set_penalty_coef`. Also
+        syncs this dataclass's own ``penalty_coef`` field so callers that
+        read it for logging see the new value. The actual reward
+        computation reads from the adapter's live attribute, so the
+        snapshot update here is purely for observability.
+
+        Intended use is from a ``transformers.TrainerCallback`` that fires
+        per-step or per-epoch to implement a curriculum / linear ramp.
+
+        Args:
+            coef: New coefficient (``>= 0``).
+
+        Raises:
+            ValueError: If ``coef`` is negative.
+        """
+        self.adapter.set_penalty_coef(coef)
+        self.penalty_coef = self.adapter.penalty_coef
+
 
 def make_monitor_reward_fn(
     monitor: HackMonitor,

@@ -151,6 +151,7 @@ def run_grpo_recipe(
     extra_callbacks: list[TrainerCallback] | None = None,
     model: PreTrainedModel | None = None,
     tokenizer: PreTrainedTokenizerBase | None = None,
+    resume_from_checkpoint: str | Path | bool | None = None,
 ) -> RecipeRunResult:
     """Execute a full GRPO run from a validated recipe.
 
@@ -175,6 +176,14 @@ def run_grpo_recipe(
             adapters, a model that was further-fine-tuned outside rhscope, etc.
             Must be passed together with ``tokenizer``.
         tokenizer: Required when ``model`` is supplied.
+        resume_from_checkpoint: Optional path (or ``True`` to pick up the
+            latest checkpoint under ``config.logging.output_dir``) forwarded
+            to ``GRPOTrainer.train``. Use this to split a long run across
+            two Kaggle/Colab sessions: the first session runs partway and
+            saves a checkpoint (via ``LoggingConfig.save_steps``), the
+            second session constructs the same ``RecipeConfig`` and passes
+            ``resume_from_checkpoint`` to continue from there. ``None`` (the
+            default) runs from scratch.
 
     Returns:
         :class:`RecipeRunResult` with the output directory, final step, and
@@ -263,8 +272,16 @@ def run_grpo_recipe(
         callbacks=trainer_callbacks or None,
     )
 
-    logger.info("Starting GRPO training for %d steps", config.grpo.max_steps)
-    trainer.train()
+    if resume_from_checkpoint is not None:
+        logger.info(
+            "Resuming GRPO training from checkpoint %r, target %d total steps",
+            resume_from_checkpoint,
+            config.grpo.max_steps,
+        )
+        trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+    else:
+        logger.info("Starting GRPO training for %d steps", config.grpo.max_steps)
+        trainer.train()
     trainer.save_model(str(output_dir / "final"))
 
     final_hack_rate = (

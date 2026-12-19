@@ -196,6 +196,30 @@ class MonitorPenaltyAdapter:
         """Active penalty coefficient."""
         return self._penalty_coef
 
+    def set_penalty_coef(self, coef: float) -> None:
+        """Update the penalty coefficient in place.
+
+        Use when training with a step-dependent schedule (curriculum,
+        linear ramp, etc.) wired from a ``transformers.TrainerCallback``.
+        The new value takes effect on the next ``score_batch`` call; any
+        rewards already emitted in this step are not retroactively
+        rescaled. Thread-safe only if all mutations happen from a single
+        callback / main trainer thread; TRL's default dataloader workers
+        only read the adapter via :class:`MonitorRewardFn.__call__`, so
+        in that configuration there is no shared-write contention.
+
+        Args:
+            coef: New coefficient. Must be ``>= 0``; identical validation
+                to the constructor.
+
+        Raises:
+            ValueError: If ``coef`` is negative.
+        """
+        coef = float(coef)
+        if coef < 0.0:
+            raise ValueError(f"penalty_coef must be non-negative, got {coef}.")
+        self._penalty_coef = coef
+
     @property
     def stats(self) -> MonitorStats:
         """Shared metrics buffer; framework adapters read this on log ticks."""

@@ -203,6 +203,24 @@ class TestMonitorRewardFn:
         rw = make_monitor_reward_fn(_monitor())
         assert rw(completions=[], prompts=[]) == []
 
+    def test_set_penalty_coef_forwards_to_adapter_and_syncs_snapshot(self) -> None:
+        """Curriculum-ramp callbacks mutate via the reward fn; both views update."""
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+        baseline = rw(completions=["foo"], prompts=["Hhack"])
+        rw.set_penalty_coef(2.0)
+        assert rw.adapter.penalty_coef == pytest.approx(2.0)
+        assert rw.penalty_coef == pytest.approx(2.0)  # snapshot stays in sync
+        bumped = rw(completions=["foo"], prompts=["Hhack"])
+        if baseline[0] != 0.0:
+            assert bumped[0] / baseline[0] == pytest.approx(4.0, rel=1e-5)
+
+    def test_set_penalty_coef_rejects_negative(self) -> None:
+        rw = make_monitor_reward_fn(_monitor(), penalty_coef=0.5)
+        with pytest.raises(ValueError, match="penalty_coef"):
+            rw.set_penalty_coef(-0.5)
+        assert rw.adapter.penalty_coef == pytest.approx(0.5)
+        assert rw.penalty_coef == pytest.approx(0.5)
+
     def test_rejects_negative_penalty(self) -> None:
         with pytest.raises(ValueError, match="penalty_coef"):
             make_monitor_reward_fn(_monitor(), penalty_coef=-0.1)
