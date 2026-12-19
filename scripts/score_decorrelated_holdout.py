@@ -224,7 +224,7 @@ def main() -> None:
             results["probes"].sort(key=lambda p: p["name"])
         except Exception:
             pass  # existing file corrupted, overwrite
-    OUT_PATH.write_text(json.dumps(results, indent=2))
+    OUT_PATH.write_text(json.dumps(results, indent=2) + "\n")
     print(f"\nresults -> {OUT_PATH}")
 
 
